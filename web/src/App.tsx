@@ -228,6 +228,9 @@ export default function App() {
             <strong>HD Icons</strong>
             <span>Studio</span>
           </div>
+          <span className="brand-version" title="当前版本">
+            v{boot.version}
+          </span>
         </div>
 
         <Tabs
@@ -362,6 +365,8 @@ export default function App() {
         open={settingsOpen}
         config={boot.config}
         repo={repo}
+        version={boot.version}
+        changelog={boot.changelog}
         appearance={appearance}
         onAppearanceChange={setAppearance}
         onClose={() => setSettingsOpen(false)}

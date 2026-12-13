@@ -27,6 +27,7 @@ import { resolveSubject } from './lib/subjects.js';
 import { compressBuffer } from './lib/compress.js';
 import { startPublish } from './lib/publish.js';
 import { getJob, jobPublic, listJobs } from './lib/jobs.js';
+import { aboutInfo } from './lib/about.js';
 import {
   deleteRepoFile,
   ensureRepoIndex,
@@ -111,6 +112,7 @@ export function createApi() {
         repo: repoStatus(),
         git: await gitInfo(),
         jobs: listJobs(),
+        ...aboutInfo(),
       });
     }),
   );

@@ -129,6 +129,12 @@ export interface AppConfig {
   compress: { engine: 'auto' | 'local' | 'tinypng' | 'both'; tinypngKey: string };
 }
 
+export interface ChangelogEntry {
+  version: string;
+  date: string;
+  items: string[];
+}
+
 export interface Bootstrap {
   config: AppConfig;
   assets: Asset[];
@@ -137,6 +143,8 @@ export interface Bootstrap {
   repo: RepoInfo;
   git: { isGit: boolean; branch: string; remote: string; dirty?: boolean; changedFiles?: number } | null;
   jobs: Array<{ id: string; kind: string; status: string; createdAt: string; logs: number }>;
+  version: string;
+  changelog: ChangelogEntry[];
 }
 
 export interface AuthStatus {

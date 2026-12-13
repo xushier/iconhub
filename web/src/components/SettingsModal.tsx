@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { AppConfig, RepoInfo } from '../types';
+import type { AppConfig, ChangelogEntry, RepoInfo } from '../types';
 import { api } from '../api';
 import { ACCENTS, type Appearance } from '../theme';
 import { Button, Icon, Modal, Section, Segmented, toast } from '../ui';
@@ -19,6 +19,8 @@ export default function SettingsModal({
   open,
   config,
   repo,
+  version,
+  changelog,
   appearance,
   onAppearanceChange,
   onClose,
@@ -27,6 +29,8 @@ export default function SettingsModal({
   open: boolean;
   config: AppConfig;
   repo: RepoInfo | null;
+  version: string;
+  changelog: ChangelogEntry[];
   appearance: Appearance;
   onAppearanceChange: (next: Appearance) => void;
   onClose: () => void;
@@ -223,6 +227,31 @@ export default function SettingsModal({
               />
               <span />
             </label>
+          </div>
+        </Section>
+
+        <Section title="关于" icon="info">
+          <div className="about-head">
+            <div>
+              <b>HD Icons Studio</b>
+              <span>图标生成、压缩与发布工作台</span>
+            </div>
+            <span className="about-version">v{version}</span>
+          </div>
+          <div className="changelog">
+            {changelog.map((entry) => (
+              <div key={entry.version} className="changelog-entry">
+                <div className="changelog-head">
+                  <b>v{entry.version}</b>
+                  <span>{entry.date}</span>
+                </div>
+                <ul>
+                  {entry.items.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+              </div>
+            ))}
           </div>
         </Section>
       </div>

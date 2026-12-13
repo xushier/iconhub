@@ -289,6 +289,19 @@ a {
   user-select: none;
 }
 
+.brand-version {
+  height: 19px;
+  padding: 0 6px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 5px;
+  border: 1px solid var(--line-soft);
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
 .brand-text {
   display: flex;
   align-items: baseline;
@@ -314,7 +327,7 @@ a {
   display: flex;
   gap: 2px;
   padding: 3px;
-  background: rgba(255, 255, 255, 0.035);
+  background: var(--panel-2);
   border: 1px solid var(--line-soft);
   border-radius: 11px;
 }
@@ -326,9 +339,6 @@ a {
   height: calc(100% - 6px);
   border-radius: 8px;
   background: var(--thumb-active);
-  box-shadow:
-    0 1px 0 rgba(255, 255, 255, 0.07) inset,
-    0 6px 16px -10px rgba(0, 0, 0, 0.9);
   transition:
     transform 0.34s cubic-bezier(0.22, 0.85, 0.25, 1),
     width 0.34s cubic-bezier(0.22, 0.85, 0.25, 1),
@@ -492,14 +502,12 @@ a {
   padding: 0 13px;
   border-radius: 9px;
   border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--panel-2) 86%, transparent);
+  background: var(--panel-2);
   color: var(--text);
   font-size: 12.5px;
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
-  backdrop-filter: blur(12px);
-  box-shadow: 0 8px 20px -18px rgba(0, 0, 0, 0.6);
   transition:
     background 0.15s ease,
     border-color 0.15s ease,
@@ -525,8 +533,6 @@ a {
   border-color: transparent;
   background: var(--accent);
   color: var(--accent-contrast);
-  backdrop-filter: blur(12px);
-  box-shadow: 0 12px 26px -16px var(--accent-glow);
 }
 
 .btn-primary:hover:not(:disabled) {
@@ -608,8 +614,7 @@ a {
   padding: 3px;
   border-radius: 9px;
   border: 1px solid var(--line-soft);
-  background: color-mix(in srgb, var(--input-bg) 70%, transparent);
-  backdrop-filter: blur(10px);
+  background: var(--input-bg);
 }
 
 .seg-thumb {
@@ -619,7 +624,6 @@ a {
   height: calc(100% - 6px);
   border-radius: 7px;
   background: var(--thumb-active);
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.07) inset;
   transition:
     transform 0.3s cubic-bezier(0.22, 0.85, 0.25, 1),
     width 0.3s cubic-bezier(0.22, 0.85, 0.25, 1),
@@ -1751,8 +1755,7 @@ input[type='checkbox'] {
   gap: 4px;
   padding: 3px;
   border-radius: 10px;
-  background: color-mix(in srgb, var(--input-bg) 70%, transparent);
-  backdrop-filter: blur(10px);
+  background: var(--input-bg);
   border: 1px solid var(--line-soft);
   margin-bottom: 16px;
 }
@@ -3592,6 +3595,79 @@ input[type='checkbox'] {
   padding: 0 14px;
 }
 
+.about-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.about-head b {
+  display: block;
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.about-head div > span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.about-version {
+  height: 22px;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 6px;
+  border: 1px solid var(--line-soft);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.changelog {
+  display: grid;
+  gap: 10px;
+  max-height: 260px;
+  overflow: auto;
+  padding-right: 4px;
+}
+
+.changelog-entry {
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  padding: 9px 11px;
+  background: var(--panel-2);
+}
+
+.changelog-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 5px;
+}
+
+.changelog-head b {
+  font-size: 12px;
+  color: var(--text);
+}
+
+.changelog-head span {
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.changelog-entry ul {
+  margin: 0;
+  padding-left: 16px;
+  display: grid;
+  gap: 3px;
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
 .dir-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -3923,16 +3999,8 @@ input[type='checkbox'] {
     var(--bg);
 }
 
-:root[data-theme='light'] .nav-tabs,
 :root[data-theme='light'] .repo-chip {
   background: rgba(15, 23, 42, 0.035);
-}
-
-:root[data-theme='light'] .tabs-thumb,
-:root[data-theme='light'] .seg-thumb {
-  box-shadow:
-    0 1px 0 rgba(255, 255, 255, 0.9) inset,
-    0 6px 16px -10px rgba(15, 23, 42, 0.45);
 }
 
 :root[data-theme='light'] .badge {
@@ -3941,8 +4009,7 @@ input[type='checkbox'] {
 }
 
 :root[data-theme='light'] .btn {
-  background: color-mix(in srgb, var(--panel) 92%, transparent);
-  box-shadow: 0 8px 20px -20px rgba(15, 23, 42, 0.35);
+  background: var(--panel-2);
 }
 
 :root[data-theme='light'] .btn-primary {
