@@ -1,0 +1,19 @@
+{
+  "name": "hd-icons-studio",
+  "private": true,
+  "version": "1.0.0",
+  "description": "HD-Icons Studio - 图标生成、压缩与发布工作台",
+  "type": "module",
+  "workspaces": [
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "dev": "concurrently -n api,web -c cyan,magenta \"npm run dev --workspace server\" \"npm run dev --workspace web\"",
+    "build": "npm run build --workspace web",
+    "start": "npm run start --workspace server"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

@@ -1,0 +1,171 @@
+export type ShapeKey = 'rounded' | 'circle';
+export type Category = 'border-radius' | 'circle' | 'svg';
+
+export interface Spec {
+  shape: ShapeKey;
+  bg: { type: 'solid' | 'gradient' | 'none'; color: string; color2: string; angle: number; opacity: number };
+  outline: { enabled: boolean; color: string; width: number; opacity: number };
+  shadow: { enabled: boolean; color: string; blur: number; x: number; y: number; opacity: number };
+  glow: { enabled: boolean; color: string; blur: number; opacity: number };
+  subject: {
+    x: number;
+    y: number;
+    scale: number;
+    rotation: number;
+    fit: 'contain' | 'cover';
+    opacity: number;
+    shadow: { enabled: boolean; color: string; blur: number; x: number; y: number; opacity: number };
+    tint: 'original' | 'tint' | 'invert';
+    tintColor: string;
+  };
+}
+
+export interface DuplicateRef {
+  type: 'exact' | 'similar';
+  assetId?: string;
+  repoRel?: string;
+  name: string;
+  distance: number;
+}
+
+export interface Asset {
+  id: string;
+  name: string;
+  originalName: string;
+  kind: 'svg' | 'raster';
+  ext: string;
+  size: number;
+  width: number;
+  height: number;
+  subjectWidth: number;
+  subjectHeight: number;
+  hash: string;
+  dedupeHash: string;
+  dhash: string;
+  colors: string[];
+  source: string;
+  sourceUrl: string;
+  pageTitle: string;
+  createdAt: string;
+  folder: string;
+  nameConflict?: string;
+  duplicate: DuplicateRef | null;
+  note?: string;
+  draft?: { spec: Spec; name: string; category: Category } | null;
+  fileUrl: string;
+  previewUrl: string;
+  subjectUrl: string;
+}
+
+export interface RepoFile {
+  rel: string;
+  cat: 'border-radius' | 'circle' | 'svg' | 'other';
+  base: string;
+  ext: string;
+  size: number;
+  mtime: number;
+  folder: string;
+  thumbUrl: string;
+  fileUrl: string;
+  downloadUrl: string;
+}
+
+export interface RepoFilesResponse {
+  files: RepoFile[];
+  folders: Record<string, number>;
+  counts: Record<string, number>;
+}
+
+export interface OutboxItem {
+  id: string;
+  assetId: string;
+  name: string;
+  category: Category;
+  shape: ShapeKey;
+  spec: Spec;
+  status: 'staged' | 'published';
+  createdAt: string;
+  publishedAt?: string;
+  originalSize: number;
+  compressedSize?: number | null;
+  engine?: string;
+  sourceKind: 'svg' | 'raster';
+  previewUrl: string;
+  originalUrl: string;
+  subjectPreviewUrl: string;
+}
+
+export interface RepoInfo {
+  path: string;
+  exists: boolean;
+  isGit: boolean;
+  url: string;
+  hasToken: boolean;
+  dirs: Record<Category, string>;
+  compress: { engine: string; hasTinypngKey: boolean };
+  index: {
+    updatedAt: string;
+    running: boolean;
+    done: number;
+    total: number;
+    error: string;
+    counts: Record<string, number>;
+    files: number;
+    root: string;
+  };
+}
+
+export interface AppConfig {
+  repo: {
+    path: string;
+    url: string;
+    token: string;
+    dirs: Record<string, string>;
+  };
+  compress: { engine: 'auto' | 'local' | 'tinypng' | 'both'; tinypngKey: string };
+}
+
+export interface Bootstrap {
+  config: AppConfig;
+  assets: Asset[];
+  outbox: OutboxItem[];
+  published: Array<{ at: string; count: number; engine: string; items: Array<{ name: string; category: Category }> }>;
+  repo: RepoInfo;
+  git: { isGit: boolean; branch: string; remote: string; dirty?: boolean; changedFiles?: number } | null;
+  jobs: Array<{ id: string; kind: string; status: string; createdAt: string; logs: number }>;
+}
+
+export interface AuthStatus {
+  authenticated: boolean;
+  username: string | null;
+  defaultCredentials: boolean;
+}
+
+export interface UrlCandidate {
+  url: string;
+  name: string;
+  kind: 'svg' | 'raster' | 'unknown';
+  origin: string;
+  width: number;
+  height: number;
+  svg?: string;
+}
+
+export interface DuplicateGroup {
+  key: string;
+  distance?: number;
+  items: Asset[];
+}
+
+export interface RepoMatch {
+  asset: Asset;
+  distance: number;
+  type: 'exact' | 'similar';
+  repo: { rel: string; name: string; thumbUrl: string };
+}
+
+export interface DuplicatesResponse {
+  exact: DuplicateGroup[];
+  similar: DuplicateGroup[];
+  repo: RepoMatch[];
+}

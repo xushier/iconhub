@@ -1,0 +1,475 @@
+import { useEffect, useMemo, useState } from 'react';
+import type { Asset } from '../types';
+import { api } from '../api';
+import { Button, ConfirmDialog, Icon, IconButton, Modal, Segmented, toast, useDebounced } from '../ui';
+import { formatBytes } from '../design';
+
+type KindFilter = 'all' | 'svg' | 'raster';
+type ViewMode = 'grid' | 'compact' | 'list';
+
+const KIND_LABEL: Record<string, string> = { svg: 'SVG', png: 'PNG', jpg: 'JPG', jpeg: 'JPG', webp: 'WEBP' };
+const ALL_FOLDERS = '__all__';
+const UNGROUPED = '未分组';
+const VIEW_KEY = 'hd-icons-library-view';
+
+export default function Library({
+  assets,
+  stagedCount,
+  onOpen,
+  onImport,
+  onDelete,
+  onRename,
+  onMove,
+}: {
+  assets: Asset[];
+  stagedCount: number;
+  onOpen: (id: string) => void;
+  onImport: () => void;
+  onDelete: (asset: Asset) => Promise<void>;
+  onRename: (asset: Asset, name: string) => Promise<void>;
+  onMove: (asset: Asset, folder: string) => Promise<void>;
+}) {
+  const [search, setSearch] = useState('');
+  const [kind, setKind] = useState<KindFilter>('all');
+  const [folder, setFolder] = useState<string>(ALL_FOLDERS);
+  const [renaming, setRenaming] = useState<{ asset: Asset; value: string } | null>(null);
+  const [renamingCheck, setRenamingCheck] = useState<{ available: boolean; suggested: string } | null>(null);
+  const [moving, setMoving] = useState<{ asset: Asset; folder: string } | null>(null);
+  const [deleting, setDeleting] = useState<Asset | null>(null);
+  const [working, setWorking] = useState(false);
+  const [viewMode, setViewMode] = useState<ViewMode>(() => {
+    const saved = localStorage.getItem(VIEW_KEY);
+    return saved === 'grid' || saved === 'compact' || saved === 'list' ? saved : 'compact';
+  });
+
+  const debouncedName = useDebounced(renaming?.value || '', 320);
+
+  useEffect(() => {
+    localStorage.setItem(VIEW_KEY, viewMode);
+  }, [viewMode]);
+
+  const folders = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const asset of assets) {
+      const key = asset.folder || UNGROUPED;
+      map.set(key, (map.get(key) || 0) + 1);
+    }
+    return [...map.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }, [assets]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return assets.filter((asset) => {
+      if (kind !== 'all' && asset.kind !== kind) return false;
+      if (folder !== ALL_FOLDERS && (asset.folder || UNGROUPED) !== folder) return false;
+      if (!q) return true;
+      return (
+        asset.name.toLowerCase().includes(q) ||
+        asset.originalName.toLowerCase().includes(q) ||
+        asset.colors.some((c) => c.toLowerCase() === q)
+      );
+    });
+  }, [assets, kind, search, folder]);
+
+  const svgCount = assets.filter((a) => a.kind === 'svg').length;
+  const rasterCount = assets.length - svgCount;
+
+  useEffect(() => {
+    if (!renaming) {
+      setRenamingCheck(null);
+      return;
+    }
+    const name = debouncedName.trim();
+    if (!name || name === renaming.asset.name) {
+      setRenamingCheck(null);
+      return;
+    }
+    let alive = true;
+    api
+      .checkName(name)
+      .then((res) => {
+        if (alive) setRenamingCheck({ available: res.available, suggested: res.suggested });
+      })
+      .catch(() => {
+        if (alive) setRenamingCheck(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [debouncedName, renaming]);
+
+  async function submitRename() {
+    if (!renaming) return;
+    const value = renaming.value.trim();
+    if (!value) {
+      toast('名称不能为空', 'error');
+      return;
+    }
+    setWorking(true);
+    try {
+      await onRename(renaming.asset, value);
+      setRenaming(null);
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function suggestName() {
+    if (!renaming) return;
+    try {
+      const res = await api.suggestName(renaming.asset.id);
+      if (res.name === renaming.value.trim()) {
+        toast('当前名称已可用，无需调整', 'info');
+        return;
+      }
+      setRenaming({ asset: renaming.asset, value: res.name });
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    }
+  }
+
+  async function submitMove() {
+    if (!moving) return;
+    setWorking(true);
+    try {
+      await onMove(moving.asset, moving.folder.trim() || UNGROUPED);
+      setMoving(null);
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function submitDelete() {
+    if (!deleting) return;
+    setWorking(true);
+    try {
+      await onDelete(deleting);
+      setDeleting(null);
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  function renderActions(asset: Asset) {
+    return (
+      <>
+        <a
+          className="asset-action"
+          title="下载原文件"
+          href={`/api/assets/${asset.id}/file`}
+          download={`${asset.name}.${asset.ext}`}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <Icon name="download" size={14} />
+        </a>
+        <button
+          type="button"
+          className="asset-action"
+          title="重命名"
+          onClick={(e) => {
+            e.stopPropagation();
+            setRenaming({ asset, value: asset.name });
+          }}
+        >
+          <Icon name="pencil" size={14} />
+        </button>
+        <button
+          type="button"
+          className="asset-action"
+          title="移动到文件夹"
+          onClick={(e) => {
+            e.stopPropagation();
+            setMoving({ asset, folder: asset.folder || UNGROUPED });
+          }}
+        >
+          <Icon name="move" size={14} />
+        </button>
+        <button
+          type="button"
+          className="asset-action is-danger"
+          title="删除"
+          onClick={(e) => {
+            e.stopPropagation();
+            setDeleting(asset);
+          }}
+        >
+          <Icon name="trash" size={14} />
+        </button>
+      </>
+    );
+  }
+
+  return (
+    <div className="view">
+      <div className="page-head">
+        <div>
+          <h1>素材库</h1>
+          <p>
+            共 {assets.length} 个素材 · SVG {svgCount} · 位图 {rasterCount}
+            {stagedCount ? ` · ${stagedCount} 个待发布` : ''}
+          </p>
+        </div>
+        <div className="page-head-actions">
+          <div className="search-box">
+            <Icon name="search" size={15} />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="搜索名称或色值…"
+              spellCheck={false}
+            />
+            {search ? <IconButton icon="x" label="清空" onClick={() => setSearch('')} /> : null}
+          </div>
+          <Segmented
+            value={kind}
+            onChange={setKind}
+            options={[
+              { value: 'all', label: '全部' },
+              { value: 'svg', label: '矢量' },
+              { value: 'raster', label: '位图' },
+            ]}
+          />
+          <Segmented
+            value={viewMode}
+            onChange={setViewMode}
+            options={[
+              { value: 'grid' as const, label: '标准', icon: 'grid' },
+              { value: 'compact' as const, label: '紧凑', icon: 'gridSmall' },
+              { value: 'list' as const, label: '列表', icon: 'list' },
+            ]}
+          />
+          <Button variant="primary" icon="plus" onClick={onImport}>
+            导入素材
+          </Button>
+        </div>
+      </div>
+
+      <div className="folder-bar">
+        <button
+          type="button"
+          className={`folder-chip ${folder === ALL_FOLDERS ? 'is-active' : ''}`}
+          onClick={() => setFolder(ALL_FOLDERS)}
+        >
+          <Icon name="layers" size={13} />
+          全部
+          <em>{assets.length}</em>
+        </button>
+        {folders.map(([name, count]) => (
+          <button
+            key={name}
+            type="button"
+            className={`folder-chip ${folder === name ? 'is-active' : ''}`}
+            onClick={() => setFolder(name)}
+            title={name}
+          >
+            <Icon name="folder" size={13} />
+            {name}
+            <em>{count}</em>
+          </button>
+        ))}
+      </div>
+
+      {filtered.length === 0 ? (
+        <div className="empty-state">
+          <div className="empty-icon">
+            <Icon name={assets.length ? 'search' : 'image'} size={26} />
+          </div>
+          <h2>{assets.length ? '没有匹配的素材' : '素材库还是空的'}</h2>
+          <p>
+            {assets.length
+              ? '换个关键词、素材类型或文件夹。'
+              : '上传 SVG、PNG、JPG，或粘贴 SVG 源码、抓取网页图标，然后开始制作 1024 图标。'}
+          </p>
+          {assets.length ? null : (
+            <Button variant="primary" icon="upload" onClick={onImport}>
+              导入第一份素材
+            </Button>
+          )}
+        </div>
+      ) : viewMode === 'list' ? (
+        <div className="asset-list">
+          {filtered.map((asset) => (
+            <article key={asset.id} className="asset-row" onClick={() => onOpen(asset.id)}>
+              <div className="asset-row-thumb">
+                <img src={asset.previewUrl} alt={asset.name} loading="lazy" draggable={false} />
+              </div>
+              <div className="asset-row-main">
+                <b title={asset.name}>{asset.name}</b>
+                <span>
+                  {KIND_LABEL[asset.ext] || asset.ext.toUpperCase()} · {asset.width}×{asset.height}
+                </span>
+              </div>
+              <span className="asset-row-folder" title="文件夹">
+                <Icon name="folder" size={12} />
+                {asset.folder || UNGROUPED}
+              </span>
+              <span className="asset-row-size">{formatBytes(asset.size)}</span>
+              <span className="asset-row-tag">
+                {asset.duplicate ? (
+                  <span className="row-badge is-warn" title={asset.duplicate.repoRel || asset.duplicate.name}>
+                    {asset.duplicate.type === 'exact' ? '重复' : '相似'}
+                  </span>
+                ) : (
+                  <span className="row-badge">{KIND_LABEL[asset.ext] || asset.ext.toUpperCase()}</span>
+                )}
+              </span>
+              <div className="asset-row-actions" onClick={(e) => e.stopPropagation()}>
+                {renderActions(asset)}
+              </div>
+            </article>
+          ))}
+        </div>
+      ) : (
+        <div className={`asset-grid ${viewMode === 'compact' ? 'is-compact' : ''}`}>
+          {filtered.map((asset) => (
+            <article key={asset.id} className="asset-card" onClick={() => onOpen(asset.id)}>
+              <div className="asset-thumb">
+                <img src={asset.previewUrl} alt={asset.name} loading="lazy" draggable={false} />
+                <span className={`badge badge-kind is-${asset.kind}`}>{KIND_LABEL[asset.ext] || asset.ext}</span>
+                {asset.duplicate ? (
+                  <span className="badge badge-warn" title={asset.duplicate.repoRel || asset.duplicate.name}>
+                    {asset.duplicate.type === 'exact' ? '重复' : '相似'}
+                  </span>
+                ) : null}
+                <div className="asset-actions" onClick={(e) => e.stopPropagation()}>
+                  {renderActions(asset)}
+                </div>
+                <div className="asset-edit-hint">
+                  <Icon name="palette" size={14} />
+                  开始制作
+                </div>
+              </div>
+              <div className="asset-meta">
+                <div className="asset-name" title={asset.name}>
+                  {asset.name}
+                </div>
+                <div className="asset-sub">
+                  <span className="asset-folder" title="文件夹">
+                    <Icon name="folder" size={11} />
+                    {asset.folder || UNGROUPED}
+                  </span>
+                  {asset.width}×{asset.height} · {formatBytes(asset.size)}
+                </div>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+
+      <Modal
+        open={!!renaming}
+        title="重命名素材"
+        subtitle="名称会自动规范为小写，空格转 -，只保留字母、数字与中文"
+        width={460}
+        onClose={() => setRenaming(null)}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setRenaming(null)}>
+              取消
+            </Button>
+            <Button variant="primary" loading={working} onClick={() => void submitRename()}>
+              保存名称
+            </Button>
+          </>
+        }
+      >
+        <div className="name-edit">
+          <label className="stack-field">
+            <span>素材名称</span>
+            <input
+              autoFocus
+              value={renaming?.value || ''}
+              onChange={(e) => setRenaming((prev) => (prev ? { ...prev, value: e.target.value } : prev))}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void submitRename();
+              }}
+              spellCheck={false}
+            />
+          </label>
+          <Button size="sm" icon="sparkles" onClick={() => void suggestName()}>
+            推荐名字
+          </Button>
+        </div>
+        {renamingCheck && !renamingCheck.available ? (
+          <div className="field-warn">
+            <Icon name="warning" size={14} />
+            该名称已被占用，建议使用
+            <button type="button" className="link-btn" onClick={() => setRenaming((prev) => (prev ? { ...prev, value: renamingCheck.suggested } : prev))}>
+              {renamingCheck.suggested}
+            </button>
+          </div>
+        ) : null}
+        {renaming ? <p className="field-hint">当前文件名：{renaming.asset.originalName}</p> : null}
+      </Modal>
+
+      <Modal
+        open={!!moving}
+        title="移动到文件夹"
+        subtitle="图标会按文件名前缀自动归类，也可以手动指定文件夹"
+        width={440}
+        onClose={() => setMoving(null)}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setMoving(null)}>
+              取消
+            </Button>
+            <Button variant="primary" loading={working} onClick={() => void submitMove()}>
+              移动
+            </Button>
+          </>
+        }
+      >
+        <label className="stack-field">
+          <span>目标文件夹</span>
+          <input
+            autoFocus
+            value={moving?.folder || ''}
+            onChange={(e) => setMoving((prev) => (prev ? { ...prev, folder: e.target.value } : prev))}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void submitMove();
+            }}
+            placeholder="输入文件夹名称，如 adobe"
+            spellCheck={false}
+          />
+        </label>
+        <div className="folder-suggest">
+          {folders
+            .filter(([name]) => name !== (moving?.asset.folder || UNGROUPED))
+            .slice(0, 12)
+            .map(([name]) => (
+              <button
+                key={name}
+                type="button"
+                className={`folder-chip ${moving?.folder === name ? 'is-active' : ''}`}
+                onClick={() => setMoving((prev) => (prev ? { ...prev, folder: name } : prev))}
+              >
+                <Icon name="folder" size={12} />
+                {name}
+              </button>
+            ))}
+        </div>
+      </Modal>
+
+      <ConfirmDialog
+        open={!!deleting}
+        title="删除素材"
+        message={
+          <>
+            确定删除素材「<b>{deleting?.name}</b>」吗？素材原件与派生文件都会被删除，已发布的图标不受影响。
+          </>
+        }
+        confirmLabel="删除"
+        danger
+        loading={working}
+        onCancel={() => setDeleting(null)}
+        onConfirm={() => void submitDelete()}
+      />
+    </div>
+  );
+}

@@ -1,0 +1,28 @@
+services:
+  studio:
+    build:
+      context: .
+    image: hd-icons-studio:latest
+    container_name: hd-icons-studio
+    restart: unless-stopped
+    ports:
+      - "${STUDIO_PORT:-8901}:8080"
+    environment:
+      PORT: 8080
+      DATA_DIR: /app/data
+      REPO_PATH: /repo
+      REPO_URL: "${REPO_URL:-}"
+      REPO_TOKEN: "${REPO_TOKEN:-}"
+      TZ: Asia/Shanghai
+      TINIFY_KEY: "${TINIFY_KEY:-}"
+      AUTH_USERNAME: "${AUTH_USERNAME:-admin}"
+      AUTH_PASSWORD: "${AUTH_PASSWORD:-admin}"
+      AUTH_SECRET: "${AUTH_SECRET:-}"
+      GIT_SSH_COMMAND: "ssh -o StrictHostKeyChecking=accept-new"
+    volumes:
+      # 素材与压缩前的原图档案
+      - ./data:/app/data
+      # HD-Icons 仓库（发布目标），默认取与本目录同级的 HD-Icons
+      - "${HD_ICONS_REPO:-../HD-Icons}:/repo"
+      # 如需 SSH 推送，取消注释并把 SSH_DIR 指向宿主机密钥目录
+      # - "${SSH_DIR:-/c/Users/me/.ssh}:/root/.ssh:ro"

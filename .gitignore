@@ -1,0 +1,16 @@
+node_modules/
+data/
+.screenshots/
+*.tsbuildinfo
+web/dist/
+*.log
+.env
+_mockrepo/
+_mockremote/
+_*.png
+_*.svg
+_*.txt
+_*.json
+psd_*.py
+trace_shape*.py
+gen_shapes.py

@@ -1,0 +1,1065 @@
+import type { PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import {
+  buildCompositionSvg,
+  clamp,
+  normalizeSpec,
+  subjectCorners,
+  subjectMetrics,
+} from '@shared/compose.js';
+import type { Asset, Category, OutboxItem, ShapeKey, Spec } from '../types';
+import { api } from '../api';
+import {
+  Button,
+  ColorField,
+  Icon,
+  IconButton,
+  NumberField,
+  Section,
+  Segmented,
+  SliderField,
+  Switch,
+  toast,
+} from '../ui';
+import { categoryOf, formatBytes, PRESETS, specForAsset, subjectHref } from '../design';
+
+type EditState = { spec: Spec; name: string };
+
+type NameCheck = {
+  name: string;
+  available: boolean;
+  suggested: string;
+  usage: Record<string, string[]>;
+  categoryTaken: boolean;
+  assetsWithName: Array<{ id: string; name: string }>;
+  outboxWithName: Array<{ id: string; category: Category }>;
+};
+
+type DragState =
+  | { mode: 'move'; pointerId: number; offsetX: number; offsetY: number }
+  | { mode: 'scale'; pointerId: number; cx: number; cy: number; startDist: number; startScale: number }
+  | { mode: 'rotate'; pointerId: number; cx: number; cy: number; startAngle: number; startRotation: number };
+
+const CATEGORY_TEXT: Record<Category, string> = {
+  'border-radius': '圆角矩形',
+  circle: '圆形',
+  svg: '矢量',
+};
+
+function initialState(asset: Asset, item: OutboxItem | null): EditState {
+  const spec = item ? normalizeSpec(item.spec) : specForAsset(asset, 'rounded');
+  return { spec, name: item?.name || asset.draft?.name || asset.name };
+}
+
+function equals(a: EditState, b: EditState) {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+export default function Editor({
+  asset,
+  assets,
+  outbox,
+  initialItem,
+  onBack,
+  onSelectAsset,
+  onSaved,
+  onOpenOutbox,
+  onUpdateAsset,
+}: {
+  asset: Asset;
+  assets: Asset[];
+  outbox: OutboxItem[];
+  initialItem: OutboxItem | null;
+  onBack: () => void;
+  onSelectAsset: (id: string) => void;
+  onSaved: () => void;
+  onOpenOutbox: () => void;
+  onUpdateAsset: (asset: Asset) => void;
+}) {
+  const [current, setCurrent] = useState<EditState>(() => initialState(asset, initialItem));
+  const currentRef = useRef(current);
+  const committedRef = useRef(current);
+  const undoRef = useRef<EditState[]>([]);
+  const redoRef = useRef<EditState[]>([]);
+  const timerRef = useRef<number | null>(null);
+  const draftTimerRef = useRef<number | null>(null);
+  const draftSnapshot = useRef(JSON.stringify(current));
+  const latest = useRef(current);
+  const [, bump] = useReducer((x: number) => x + 1, 0);
+
+  const [draftStatus, setDraftStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [saving, setSaving] = useState(false);
+  const [nameCheck, setNameCheck] = useState<NameCheck | null>(null);
+  const [previewBg, setPreviewBg] = useState<'dark' | 'light' | 'checker'>('dark');
+  const [canvasSize, setCanvasSize] = useState(520);
+  const [dragMode, setDragMode] = useState<'move' | 'scale' | 'rotate' | null>(null);
+  const [guides, setGuides] = useState({ x: false, y: false });
+  const [dragSubject, setDragSubject] = useState<Spec['subject'] | null>(null);
+
+  const dragRef = useRef<DragState | null>(null);
+  const dragSubjectRef = useRef<Spec['subject'] | null>(null);
+  const overlayRef = useRef<SVGSVGElement>(null);
+  const artRef = useRef<HTMLDivElement>(null);
+  const areaRef = useRef<HTMLDivElement>(null);
+
+  const subject = useMemo(
+    () => ({ width: Math.max(1, asset.subjectWidth || 1024), height: Math.max(1, asset.subjectHeight || 1024) }),
+    [asset.subjectWidth, asset.subjectHeight],
+  );
+  const category = categoryOf(current.spec);
+  const canUndo = undoRef.current.length > 0;
+  const canRedo = redoRef.current.length > 0;
+
+  useEffect(() => {
+    latest.current = current;
+  }, [current]);
+
+  useEffect(() => {
+    const el = areaRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      const rect = el.getBoundingClientRect();
+      setCanvasSize(Math.max(260, Math.floor(Math.min(rect.width - 52, rect.height - 24, 760))));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const commitNow = useCallback(() => {
+    if (timerRef.current) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    const cur = currentRef.current;
+    if (!equals(cur, committedRef.current)) {
+      undoRef.current = [...undoRef.current.slice(-79), committedRef.current];
+      redoRef.current = [];
+      committedRef.current = cur;
+      bump();
+    }
+  }, []);
+
+  const apply = useCallback((updater: (prev: EditState) => EditState) => {
+    const next = updater(currentRef.current);
+    currentRef.current = next;
+    latest.current = next;
+    setCurrent(next);
+    if (timerRef.current) window.clearTimeout(timerRef.current);
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      const cur = currentRef.current;
+      if (!equals(cur, committedRef.current)) {
+        undoRef.current = [...undoRef.current.slice(-79), committedRef.current];
+        redoRef.current = [];
+        committedRef.current = cur;
+        bump();
+      }
+    }, 500);
+  }, []);
+
+  const undo = useCallback(() => {
+    commitNow();
+    const prev = undoRef.current[undoRef.current.length - 1];
+    if (!prev) return;
+    undoRef.current = undoRef.current.slice(0, -1);
+    redoRef.current = [...redoRef.current, committedRef.current];
+    currentRef.current = prev;
+    latest.current = prev;
+    committedRef.current = prev;
+    setCurrent(prev);
+    bump();
+  }, [commitNow]);
+
+  const redo = useCallback(() => {
+    const next = redoRef.current[redoRef.current.length - 1];
+    if (!next) return;
+    redoRef.current = redoRef.current.slice(0, -1);
+    undoRef.current = [...undoRef.current, committedRef.current];
+    currentRef.current = next;
+    latest.current = next;
+    committedRef.current = next;
+    setCurrent(next);
+    bump();
+  }, []);
+
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      const el = event.target as HTMLElement | null;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) {
+        return;
+      }
+      const mod = event.metaKey || event.ctrlKey;
+      if (mod && event.key.toLowerCase() === 'z') {
+        event.preventDefault();
+        if (event.shiftKey) redo();
+        else undo();
+        return;
+      }
+      if (mod && event.key.toLowerCase() === 'y') {
+        event.preventDefault();
+        redo();
+        return;
+      }
+      if (event.key.startsWith('Arrow')) {
+        event.preventDefault();
+        const step = event.shiftKey ? 10 : 1;
+        const dx = event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0;
+        const dy = event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0;
+        apply((prev) => ({
+          ...prev,
+          spec: {
+            ...prev.spec,
+            subject: {
+              ...prev.spec.subject,
+              x: clamp(prev.spec.subject.x + dx, 0, 1024),
+              y: clamp(prev.spec.subject.y + dy, 0, 1024),
+            },
+          },
+        }));
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [apply, undo, redo]);
+
+  const flushDraft = useCallback(async () => {
+    const snapshot = latest.current;
+    try {
+      const updated = await api.patchAsset(asset.id, {
+        draft: { spec: snapshot.spec, name: snapshot.name, category: categoryOf(snapshot.spec) },
+      });
+      draftSnapshot.current = JSON.stringify(snapshot);
+      onUpdateAsset(updated);
+      setDraftStatus('saved');
+    } catch {
+      setDraftStatus('error');
+    }
+  }, [asset.id, onUpdateAsset]);
+
+  useEffect(() => {
+    const payload = JSON.stringify(current);
+    if (payload === draftSnapshot.current) return;
+    setDraftStatus('saving');
+    if (draftTimerRef.current) window.clearTimeout(draftTimerRef.current);
+    draftTimerRef.current = window.setTimeout(() => {
+      void flushDraft();
+    }, 900);
+    return () => {
+      if (draftTimerRef.current) window.clearTimeout(draftTimerRef.current);
+    };
+  }, [current, flushDraft]);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) window.clearTimeout(timerRef.current);
+      if (draftTimerRef.current) window.clearTimeout(draftTimerRef.current);
+      const snapshot = latest.current;
+      api
+        .patchAsset(asset.id, {
+          draft: { spec: snapshot.spec, name: snapshot.name, category: categoryOf(snapshot.spec) },
+        })
+        .catch(() => undefined);
+    };
+  }, [asset.id]);
+
+  // 命名检查
+  useEffect(() => {
+    let alive = true;
+    const timer = window.setTimeout(async () => {
+      try {
+        const result = await api.checkName(current.name, category);
+        if (alive) setNameCheck(result);
+      } catch {
+        /* ignore */
+      }
+    }, 420);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [current.name, category]);
+
+  const previewSvg = useMemo(
+    () =>
+      buildCompositionSvg({
+        spec: current.spec,
+        subject,
+        imageHref: subjectHref(asset, current.spec),
+        uid: `editor-${asset.id}`,
+      }),
+    [current.spec, subject, asset],
+  );
+
+  // 拖拽过程中只更新这层“临时主体”，避免整张 SVG 反复重建导致闪烁
+  const viewSpec = dragSubject ? { ...current.spec, subject: dragSubject } : current.spec;
+  const metrics = subjectMetrics(viewSpec, subject);
+  const corners = subjectCorners(viewSpec, subject);
+  const rotatePoint = useMemo(() => {
+    const rad = (viewSpec.subject.rotation * Math.PI) / 180;
+    const offset = metrics.height / 2 + 54;
+    return { x: metrics.cx + Math.sin(rad) * offset, y: metrics.cy - Math.cos(rad) * offset };
+  }, [viewSpec.subject.rotation, metrics]);
+
+  /** 拖拽期间直接改 SVG 里主体分组的属性，避免重新创建 <image> 造成闪烁 */
+  function paintSubjectFrame(next: Spec['subject']) {
+    const el = artRef.current;
+    if (!el) return;
+    const m = subjectMetrics({ ...currentRef.current.spec, subject: next }, subject);
+    const group = el.querySelector(`[id="editor-${asset.id}-subject"]`) as SVGGElement | null;
+    if (!group) return;
+    group.setAttribute('transform', `translate(${m.cx.toFixed(2)} ${m.cy.toFixed(2)}) rotate(${m.rotation.toFixed(2)})`);
+    const image = group.querySelector('image');
+    if (!image) return;
+    image.setAttribute('x', (-m.width / 2).toFixed(2));
+    image.setAttribute('y', (-m.height / 2).toFixed(2));
+    image.setAttribute('width', m.width.toFixed(2));
+    image.setAttribute('height', m.height.toFixed(2));
+  }
+
+  function patchSpec(next: Partial<Spec>) {
+    apply((prev) => ({ ...prev, spec: normalizeSpec({ ...prev.spec, ...next }) }));
+  }
+  function patchBg(patch: Partial<Spec['bg']>) {
+    apply((prev) => ({ ...prev, spec: normalizeSpec({ ...prev.spec, bg: { ...prev.spec.bg, ...patch } }) }));
+  }
+  function patchOutline(patch: Partial<Spec['outline']>) {
+    apply((prev) => ({
+      ...prev,
+      spec: normalizeSpec({ ...prev.spec, outline: { ...prev.spec.outline, ...patch } }),
+    }));
+  }
+  function patchShadow(patch: Partial<Spec['shadow']>) {
+    apply((prev) => ({
+      ...prev,
+      spec: normalizeSpec({ ...prev.spec, shadow: { ...prev.spec.shadow, ...patch } }),
+    }));
+  }
+  function patchGlow(patch: Partial<Spec['glow']>) {
+    apply((prev) => ({
+      ...prev,
+      spec: normalizeSpec({ ...prev.spec, glow: { ...prev.spec.glow, ...patch } }),
+    }));
+  }
+  function patchSubject(patch: Partial<Spec['subject']>) {
+    apply((prev) => ({
+      ...prev,
+      spec: normalizeSpec({ ...prev.spec, subject: { ...prev.spec.subject, ...patch } }),
+    }));
+  }
+  function patchSubjectShadow(patch: Partial<Spec['subject']['shadow']>) {
+    apply((prev) => ({
+      ...prev,
+      spec: normalizeSpec({
+        ...prev.spec,
+        subject: {
+          ...prev.spec.subject,
+          shadow: { ...prev.spec.subject.shadow, ...patch },
+        },
+      }),
+    }));
+  }
+
+  function toCanvas(event: ReactPointerEvent) {
+    const rect = overlayRef.current?.getBoundingClientRect();
+    if (!rect) return { x: 0, y: 0 };
+    return {
+      x: ((event.clientX - rect.left) / rect.width) * 1024,
+      y: ((event.clientY - rect.top) / rect.height) * 1024,
+    };
+  }
+
+  function insideSubject(point: { x: number; y: number }) {
+    const rad = (-currentRef.current.spec.subject.rotation * Math.PI) / 180;
+    const dx = point.x - metrics.cx;
+    const dy = point.y - metrics.cy;
+    const lx = dx * Math.cos(rad) - dy * Math.sin(rad);
+    const ly = dx * Math.sin(rad) + dy * Math.cos(rad);
+    return Math.abs(lx) <= metrics.width / 2 && Math.abs(ly) <= metrics.height / 2;
+  }
+
+  function onPointerDown(event: ReactPointerEvent<SVGSVGElement>) {
+    if (event.button !== 0) return;
+    const point = toCanvas(event);
+    const spec = currentRef.current.spec;
+    const svg = overlayRef.current;
+    const near = (target: { x: number; y: number }) => Math.hypot(target.x - point.x, target.y - point.y) <= 26;
+
+    if (corners.some((corner) => near(corner))) {
+      const startDist = Math.max(1, Math.hypot(point.x - metrics.cx, point.y - metrics.cy));
+      dragRef.current = {
+        mode: 'scale',
+        pointerId: event.pointerId,
+        cx: metrics.cx,
+        cy: metrics.cy,
+        startDist,
+        startScale: spec.subject.scale,
+      };
+      setDragMode('scale');
+    } else if (near(rotatePoint)) {
+      dragRef.current = {
+        mode: 'rotate',
+        pointerId: event.pointerId,
+        cx: metrics.cx,
+        cy: metrics.cy,
+        startAngle: Math.atan2(point.y - metrics.cy, point.x - metrics.cx),
+        startRotation: spec.subject.rotation,
+      };
+      setDragMode('rotate');
+    } else if (insideSubject(point)) {
+      dragRef.current = {
+        mode: 'move',
+        pointerId: event.pointerId,
+        offsetX: point.x - metrics.cx,
+        offsetY: point.y - metrics.cy,
+      };
+      setDragMode('move');
+    } else {
+      return;
+    }
+    svg?.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  }
+
+  function onPointerMove(event: ReactPointerEvent<SVGSVGElement>) {
+    const drag = dragRef.current;
+    if (!drag) return;
+    const point = toCanvas(event);
+    const subjectSpec = currentRef.current.spec.subject;
+    let next: Spec['subject'] | null = null;
+    if (drag.mode === 'move') {
+      let x = clamp(point.x - drag.offsetX, 0, 1024);
+      let y = clamp(point.y - drag.offsetY, 0, 1024);
+      const snapX = Math.abs(x - 512) < 10;
+      const snapY = Math.abs(y - 512) < 10;
+      if (snapX) x = 512;
+      if (snapY) y = 512;
+      setGuides({ x: snapX, y: snapY });
+      next = { ...subjectSpec, x, y };
+    } else if (drag.mode === 'scale') {
+      const dist = Math.hypot(point.x - drag.cx, point.y - drag.cy);
+      const scale = clamp((drag.startScale * dist) / drag.startDist, 0.05, 4);
+      next = { ...subjectSpec, scale: Math.round(scale * 1000) / 1000 };
+    } else {
+      const angle = (Math.atan2(point.y - drag.cy, point.x - drag.cx) * 180) / Math.PI + 90;
+      let rotation = ((angle % 360) + 360) % 360;
+      if (rotation > 180) rotation -= 360;
+      for (const target of [-180, -135, -90, -45, 0, 45, 90, 135, 180]) {
+        if (Math.abs(rotation - target) < 5) {
+          rotation = target;
+          break;
+        }
+      }
+      next = { ...subjectSpec, rotation };
+    }
+    if (!next) return;
+    dragSubjectRef.current = next;
+    currentRef.current = {
+      ...currentRef.current,
+      spec: { ...currentRef.current.spec, subject: next },
+    };
+    setDragSubject(next);
+    paintSubjectFrame(next);
+    event.preventDefault();
+  }
+
+  function endDrag(event: ReactPointerEvent<SVGSVGElement>) {
+    if (!dragRef.current) return;
+    const pending = dragSubjectRef.current;
+    dragRef.current = null;
+    dragSubjectRef.current = null;
+    setDragMode(null);
+    setGuides({ x: false, y: false });
+    event.currentTarget.releasePointerCapture?.(event.pointerId);
+    if (pending) {
+      apply((prev) => ({ ...prev, spec: normalizeSpec({ ...prev.spec, subject: pending }) }));
+      commitNow();
+      setDragSubject(null);
+    }
+  }
+
+  async function saveToOutbox(mode: 'stay' | 'next' | 'svg', override?: { spec: Spec; name: string }) {
+    const source = override || currentRef.current;
+    const name = source.name.trim();
+    if (!name) {
+      toast('请先填写图标名称', 'error');
+      return;
+    }
+    const targetCategory: Category = mode === 'svg' ? 'svg' : categoryOf(source.spec);
+    if (targetCategory === 'svg' && asset.kind !== 'svg') {
+      toast('只有 SVG 素材可以收录为矢量图标', 'error');
+      return;
+    }
+    setSaving(true);
+    try {
+      if (initialItem && initialItem.status !== 'published') {
+        await api.deleteOutbox(initialItem.id).catch(() => undefined);
+      }
+      const conflict = outbox.find(
+        (item) =>
+          item.status === 'staged' &&
+          item.assetId === asset.id &&
+          item.name === name &&
+          item.category === targetCategory,
+      );
+      if (conflict) await api.deleteOutbox(conflict.id).catch(() => undefined);
+
+      const item = await api.createOutbox({
+        assetId: asset.id,
+        spec: source.spec,
+        name,
+        category: targetCategory,
+      });
+      toast(
+        mode === 'svg'
+          ? `已将「${item.name}」收录为矢量图标`
+          : `已加入待发布 · ${CATEGORY_TEXT[targetCategory]}「${item.name}」`,
+        'success',
+      );
+      onSaved();
+      if (mode === 'next') {
+        const index = assets.findIndex((a) => a.id === asset.id);
+        const next = assets[index + 1] || assets.find((a) => a.id !== asset.id);
+        if (next) {
+          await flushDraft();
+          onSelectAsset(next.id);
+        } else {
+          onOpenOutbox();
+        }
+      }
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function saveInverse() {
+    const preset = PRESETS.find((item) => item.key === 'swap');
+    if (!preset) return;
+    const baseName = currentRef.current.name.replace(/-inverse$/, '');
+    await saveToOutbox('stay', {
+      spec: preset.apply(currentRef.current.spec, asset),
+      name: `${baseName}-inverse`,
+    });
+  }
+
+  const otherAssetsWithName = (nameCheck?.assetsWithName || []).filter((item) => item.id !== asset.id);
+  const queueConflict = outbox.find(
+    (item) =>
+      item.status === 'staged' && item.name === current.name && item.category === category && item.assetId !== asset.id,
+  );
+  const existingInRepo = nameCheck?.usage?.[category] || [];
+  const nameTone = queueConflict ? 'error' : otherAssetsWithName.length || existingInRepo.length ? 'warn' : 'ok';
+  const nameMessage = queueConflict
+    ? `队列中已有同名${CATEGORY_TEXT[category]}，请换一个名称`
+    : otherAssetsWithName.length
+      ? `素材库中已有同名素材「${otherAssetsWithName[0].name}」`
+      : existingInRepo.length
+        ? `项目中已有同名文件，发布会覆盖`
+        : '名称可用';
+  const suggestedName =
+    nameCheck?.suggested && nameCheck.suggested !== current.name && nameTone !== 'ok' ? nameCheck.suggested : '';
+
+  return (
+    <div className="editor">
+      <header className="editor-head">
+        <IconButton
+          icon="back"
+          label="返回素材库"
+          onClick={() => {
+            void flushDraft().then(onBack);
+          }}
+        />
+        <div className="editor-title">
+          <b title={current.name || asset.name}>{current.name || asset.name}</b>
+          <span>
+            {asset.ext.toUpperCase()} · {asset.width}×{asset.height} · {formatBytes(asset.size)}
+          </span>
+        </div>
+        <div className="editor-head-shapes">
+          <Segmented
+            value={current.spec.shape}
+            onChange={(shape) => patchSpec({ shape })}
+            options={[
+              { value: 'rounded' as ShapeKey, label: '圆角矩形' },
+              { value: 'circle' as ShapeKey, label: '圆形' },
+            ]}
+          />
+        </div>
+        <div className="editor-head-right">
+          <span className={`draft-chip is-${draftStatus}`}>
+            <span className="dot" />
+            {draftStatus === 'saving'
+              ? '草稿保存中'
+              : draftStatus === 'saved'
+                ? '草稿已保存'
+                : draftStatus === 'error'
+                  ? '草稿保存失败'
+                  : '未修改'}
+          </span>
+          <IconButton icon="undo" label="撤销 (Ctrl+Z)" disabled={!canUndo} onClick={undo} />
+          <IconButton icon="redo" label="重做 (Ctrl+Shift+Z)" disabled={!canRedo} onClick={redo} />
+          <Button icon="layers" onClick={onOpenOutbox}>
+            待发布
+          </Button>
+          <Button variant="primary" icon="save" loading={saving} onClick={() => void saveToOutbox('stay')}>
+            加入待发布
+          </Button>
+        </div>
+      </header>
+
+      <div className="editor-body">
+        <div className="stage">
+          <div className="stage-toolbar">
+            <div className="stage-hint">
+              <Icon name="info" size={14} />
+              拖拽移动 · 四角缩放 · 顶部圆点旋转 · 方向键微调
+            </div>
+            <div className="stage-tools">
+              <Segmented
+                value={previewBg}
+                onChange={setPreviewBg}
+                options={[
+                  { value: 'dark' as const, label: '深色' },
+                  { value: 'light' as const, label: '浅色' },
+                  { value: 'checker' as const, label: '透明' },
+                ]}
+              />
+              <IconButton
+                icon="refresh"
+                label="重置主体位置"
+                onClick={() => patchSubject({ x: 512, y: 512, scale: 1, rotation: 0 })}
+              />
+            </div>
+          </div>
+
+          <div className="canvas-area" ref={areaRef}>
+            <div
+              className={`canvas-square preview-${previewBg}`}
+              style={{ width: canvasSize, height: canvasSize }}
+            >
+              <div className="canvas-art" ref={artRef} dangerouslySetInnerHTML={{ __html: previewSvg }} />
+              <svg
+                ref={overlayRef}
+                className={`canvas-overlay is-${dragMode || 'idle'}`}
+                viewBox="0 0 1024 1024"
+                onPointerDown={onPointerDown}
+                onPointerMove={onPointerMove}
+                onPointerUp={endDrag}
+                onPointerCancel={endDrag}
+              >
+                <rect x="0" y="0" width="1024" height="1024" fill="transparent" />
+                {guides.x ? <line className="guide" x1="512" y1="0" x2="512" y2="1024" /> : null}
+                {guides.y ? <line className="guide" x1="0" y1="512" x2="1024" y2="512" /> : null}
+                <g className="selection">
+                  <polygon points={corners.map((corner) => `${corner.x},${corner.y}`).join(' ')} />
+                  <line x1={(corners[0].x + corners[1].x) / 2} y1={(corners[0].y + corners[1].y) / 2} x2={rotatePoint.x} y2={rotatePoint.y} />
+                  <circle className="handle rotate" cx={rotatePoint.x} cy={rotatePoint.y} r="13" />
+                  {corners.map((corner, index) => (
+                    <rect
+                      key={index}
+                      className={`handle corner corner-${index}`}
+                      x={corner.x - 11}
+                      y={corner.y - 11}
+                      width="22"
+                      height="22"
+                      rx="5"
+                    />
+                  ))}
+                </g>
+              </svg>
+            </div>
+          </div>
+
+          <div className="filmstrip">
+            {assets.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={`film-item ${item.id === asset.id ? 'is-active' : ''}`}
+                title={item.name}
+                onClick={() => {
+                  if (item.id === asset.id) return;
+                  void flushDraft().then(() => onSelectAsset(item.id));
+                }}
+              >
+                <img src={item.previewUrl} alt={item.name} loading="lazy" draggable={false} />
+                <span>{item.name}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <aside className="inspector">
+          <div className="inspector-scroll">
+            <div className="inspector-top">
+              <label className="stack-field">
+                <span>图标名称</span>
+                <div className={`name-input is-${nameTone}`}>
+                  <input
+                    value={current.name}
+                    onChange={(e) =>
+                      apply((prev) => ({
+                        ...prev,
+                        name: e.target.value,
+                      }))
+                    }
+                    spellCheck={false}
+                    placeholder="例如：visual-studio-code"
+                  />
+                  <span className="name-state-dot" />
+                </div>
+              </label>
+              <div className="name-status">
+                <span className={`status-line is-${nameTone}`}>
+                  <Icon name={nameTone === 'ok' ? 'check' : 'warning'} size={12} />
+                  {nameMessage}
+                </span>
+                {suggestedName ? (
+                  <button
+                    type="button"
+                    className="text-link"
+                    onClick={() => apply((prev) => ({ ...prev, name: suggestedName }))}
+                  >
+                    用 {suggestedName}
+                  </button>
+                ) : null}
+              </div>
+              <div className="publish-target">
+                <Icon name="folder" size={13} />
+                <span>发布到</span>
+                <code>
+                  {category}/{current.name || '未命名'}.{category === 'svg' ? 'svg' : 'png'}
+                </code>
+              </div>
+            </div>
+
+            <Section title="快速预设" icon="sparkles">
+              <div className="preset-grid">
+                {PRESETS.map((preset) => {
+                  const colors = preset.preview(current.spec, asset);
+                  return (
+                    <button
+                      key={preset.key}
+                      type="button"
+                      className="preset-card"
+                      title={preset.hint}
+                      onClick={() => patchSpec(preset.apply(current.spec, asset))}
+                    >
+                      <svg className="preset-swatch" viewBox="0 0 32 32" aria-hidden="true">
+                        <defs>
+                          <linearGradient id={`preset-${preset.key}`} x1="0" y1="0" x2="1" y2="1">
+                            <stop offset="0" stopColor={colors.bg} />
+                            <stop offset="1" stopColor={colors.fg} />
+                          </linearGradient>
+                        </defs>
+                        <circle
+                          cx="16"
+                          cy="16"
+                          r="15"
+                          fill={`url(#preset-${preset.key})`}
+                          stroke="rgba(125, 135, 156, 0.5)"
+                          strokeWidth="1"
+                        />
+                      </svg>
+                      <span className="preset-label">{preset.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </Section>
+
+            <Section title="背景" icon="palette">
+              <Segmented
+                full
+                value={current.spec.bg.type}
+                onChange={(type) => patchBg({ type })}
+                options={[
+                  { value: 'solid' as const, label: '纯色' },
+                  { value: 'gradient' as const, label: '渐变' },
+                  { value: 'none' as const, label: '透明' },
+                ]}
+              />
+              {current.spec.bg.type !== 'none' ? (
+                <>
+                  <ColorField
+                    label={current.spec.bg.type === 'gradient' ? '起始色' : '背景色'}
+                    value={current.spec.bg.color}
+                    swatches={asset.colors}
+                    onChange={(color) => patchBg({ color })}
+                  />
+                  {current.spec.bg.type === 'gradient' ? (
+                    <>
+                      <ColorField
+                        label="结束色"
+                        value={current.spec.bg.color2}
+                        swatches={asset.colors}
+                        onChange={(color2) => patchBg({ color2 })}
+                      />
+                      <SliderField
+                        label="渐变角度"
+                        value={current.spec.bg.angle}
+                        min={0}
+                        max={360}
+                        suffix="°"
+                        onChange={(angle) => patchBg({ angle })}
+                      />
+                    </>
+                  ) : null}
+                  <SliderField
+                    label="背景不透明度"
+                    value={current.spec.bg.opacity}
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    onChange={(opacity) => patchBg({ opacity })}
+                  />
+                </>
+              ) : (
+                <p className="field-hint">透明背景适合主体自身形状明确的图标，PNG 会保留透明区域。</p>
+              )}
+            </Section>
+
+            <Section title="轮廓" icon="image" defaultOpen={false}>
+              <Switch
+                checked={current.spec.outline.enabled}
+                label="显示内描边"
+                onChange={(enabled) => patchOutline({ enabled })}
+              />
+              {current.spec.outline.enabled ? (
+                <>
+                  <ColorField
+                    label="描边颜色"
+                    value={current.spec.outline.color}
+                    onChange={(color) => patchOutline({ color })}
+                  />
+                  <SliderField
+                    label="粗细"
+                    value={current.spec.outline.width}
+                    min={0}
+                    max={32}
+                    suffix="px"
+                    onChange={(width) => patchOutline({ width })}
+                  />
+                  <SliderField
+                    label="不透明度"
+                    value={current.spec.outline.opacity}
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    onChange={(opacity) => patchOutline({ opacity })}
+                  />
+                </>
+              ) : null}
+            </Section>
+
+            <Section title="背景阴影与发光" icon="layers" defaultOpen={false}>
+              <Switch
+                checked={current.spec.shadow.enabled}
+                label="背景投影"
+                onChange={(enabled) => patchShadow({ enabled })}
+              />
+              {current.spec.shadow.enabled ? (
+                <>
+                  <ColorField label="阴影颜色" value={current.spec.shadow.color} onChange={(color) => patchShadow({ color })} />
+                  <SliderField
+                    label="模糊"
+                    value={current.spec.shadow.blur}
+                    min={0}
+                    max={80}
+                    suffix="px"
+                    onChange={(blur) => patchShadow({ blur })}
+                  />
+                  <div className="field-pair">
+                    <NumberField label="X 偏移" value={current.spec.shadow.x} min={-48} max={48} onChange={(x) => patchShadow({ x })} />
+                    <NumberField label="Y 偏移" value={current.spec.shadow.y} min={-48} max={80} onChange={(y) => patchShadow({ y })} />
+                  </div>
+                  <SliderField
+                    label="阴影不透明度"
+                    value={current.spec.shadow.opacity}
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    onChange={(opacity) => patchShadow({ opacity })}
+                  />
+                </>
+              ) : null}
+              <div className="section-divider" />
+              <Switch checked={current.spec.glow.enabled} label="外发光" onChange={(enabled) => patchGlow({ enabled })} />
+              {current.spec.glow.enabled ? (
+                <>
+                  <ColorField label="发光颜色" value={current.spec.glow.color} onChange={(color) => patchGlow({ color })} />
+                  <SliderField
+                    label="发光模糊"
+                    value={current.spec.glow.blur}
+                    min={0}
+                    max={80}
+                    suffix="px"
+                    onChange={(blur) => patchGlow({ blur })}
+                  />
+                  <SliderField
+                    label="发光强度"
+                    value={current.spec.glow.opacity}
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    onChange={(opacity) => patchGlow({ opacity })}
+                  />
+                </>
+              ) : null}
+            </Section>
+
+            <Section title="主体" icon="image">
+              <div className="subject-meta">
+                <span>
+                  原图 {subject.width}×{subject.height}
+                </span>
+                <button
+                  type="button"
+                  className="text-link"
+                  onClick={() => patchSubject({ x: 512, y: 512, scale: 1, rotation: 0 })}
+                >
+                  居中重置
+                </button>
+              </div>
+              <Segmented
+                full
+                value={current.spec.subject.fit}
+                onChange={(fit) => patchSubject({ fit })}
+                options={[
+                  { value: 'contain' as const, label: '适应图标' },
+                  { value: 'cover' as const, label: '铺满裁切' },
+                ]}
+              />
+              <div className="field-pair">
+                <NumberField
+                  label="X"
+                  value={Math.round(current.spec.subject.x)}
+                  min={0}
+                  max={1024}
+                  onChange={(x) => patchSubject({ x })}
+                />
+                <NumberField
+                  label="Y"
+                  value={Math.round(current.spec.subject.y)}
+                  min={0}
+                  max={1024}
+                  onChange={(y) => patchSubject({ y })}
+                />
+              </div>
+              <SliderField
+                label="缩放"
+                value={current.spec.subject.scale}
+                min={0.05}
+                max={2.5}
+                step={0.01}
+                suffix="×"
+                onChange={(scale) => patchSubject({ scale })}
+              />
+              <SliderField
+                label="旋转"
+                value={current.spec.subject.rotation}
+                min={-180}
+                max={180}
+                suffix="°"
+                onChange={(rotation) => patchSubject({ rotation })}
+              />
+              <SliderField
+                label="主体不透明度"
+                value={current.spec.subject.opacity}
+                min={0}
+                max={1}
+                step={0.01}
+                onChange={(opacity) => patchSubject({ opacity })}
+              />
+              <div className="section-divider" />
+              <Segmented
+                full
+                value={current.spec.subject.tint}
+                onChange={(tint) => patchSubject({ tint })}
+                options={[
+                  { value: 'original' as const, label: '原色' },
+                  { value: 'tint' as const, label: '单色染色' },
+                  { value: 'invert' as const, label: '反色' },
+                ]}
+              />
+              {current.spec.subject.tint === 'tint' ? (
+                <ColorField
+                  label="染色颜色"
+                  value={current.spec.subject.tintColor}
+                  swatches={asset.colors}
+                  onChange={(tintColor) => patchSubject({ tintColor })}
+                />
+              ) : null}
+              <Switch
+                checked={current.spec.subject.shadow.enabled}
+                label="主体阴影"
+                onChange={(enabled) => patchSubjectShadow({ enabled })}
+              />
+              {current.spec.subject.shadow.enabled ? (
+                <>
+                  <ColorField
+                    label="阴影颜色"
+                    value={current.spec.subject.shadow.color}
+                    onChange={(color) => patchSubjectShadow({ color })}
+                  />
+                  <SliderField
+                    label="阴影模糊"
+                    value={current.spec.subject.shadow.blur}
+                    min={0}
+                    max={80}
+                    suffix="px"
+                    onChange={(blur) => patchSubjectShadow({ blur })}
+                  />
+                  <div className="field-pair">
+                    <NumberField
+                      label="X 偏移"
+                      value={current.spec.subject.shadow.x}
+                      min={-48}
+                      max={48}
+                      onChange={(x) => patchSubjectShadow({ x })}
+                    />
+                    <NumberField
+                      label="Y 偏移"
+                      value={current.spec.subject.shadow.y}
+                      min={-48}
+                      max={80}
+                      onChange={(y) => patchSubjectShadow({ y })}
+                    />
+                  </div>
+                  <SliderField
+                    label="阴影不透明度"
+                    value={current.spec.subject.shadow.opacity}
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    onChange={(opacity) => patchSubjectShadow({ opacity })}
+                  />
+                </>
+              ) : null}
+            </Section>
+          </div>
+
+          <div className="inspector-foot">
+            <Button variant="primary" size="lg" icon="save" loading={saving} onClick={() => void saveToOutbox('stay')}>
+              加入待发布 · {CATEGORY_TEXT[category]}
+            </Button>
+            <div className={`foot-row ${asset.kind === 'svg' ? 'is-three' : ''}`}>
+              <Button size="sm" icon="chevron" onClick={() => void saveToOutbox('next')} disabled={saving}>
+                下一个
+              </Button>
+              <Button size="sm" icon="copy" onClick={() => void saveInverse()} disabled={saving}>
+                反色
+              </Button>
+              {asset.kind === 'svg' ? (
+                <Button size="sm" icon="download" onClick={() => void saveToOutbox('svg')} disabled={saving}>
+                  仅 SVG
+                </Button>
+              ) : null}
+            </div>
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}
