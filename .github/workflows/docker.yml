@@ -2,6 +2,8 @@ name: Docker
 
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v*'
   workflow_dispatch:
@@ -113,14 +115,24 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       # 两个原生架构的镜像按 digest 合并成多架构清单，不经过 QEMU
+      # 标签推送：版本号 + latest；main 分支推送：latest + 提交短 SHA
       - name: Create multi-arch manifest
         working-directory: /tmp/digests
         shell: bash
         run: |
-          docker buildx imagetools create \
-            --tag "${IMAGE}:${VERSION}" \
-            --tag "${IMAGE}:latest" \
-            $(printf "${IMAGE}@sha256:%s " *)
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAGS="--tag ${IMAGE}:${VERSION} --tag ${IMAGE}:latest"
+          else
+            TAGS="--tag ${IMAGE}:latest --tag ${IMAGE}:sha-${GITHUB_SHA:0:7}"
+          fi
+          docker buildx imagetools create $TAGS $(printf "${IMAGE}@sha256:%s " *)
 
       - name: Inspect manifest
-        run: docker buildx imagetools inspect "${IMAGE}:${VERSION}"
+        shell: bash
+        run: |
+          docker buildx imagetools inspect "${IMAGE}:latest"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            docker buildx imagetools inspect "${IMAGE}:${VERSION}"
+          else
+            docker buildx imagetools inspect "${IMAGE}:sha-${GITHUB_SHA:0:7}"
+          fi

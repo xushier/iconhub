@@ -83,7 +83,10 @@ docker compose up -d --build
 
 ### 6. GHCR 镜像
 
-推送 `v*` 标签或手动触发 `Docker` 工作流时，会在原生 `linux/amd64` 与 `linux/arm64` Runner 上分别构建，再合并为多架构镜像（不使用 QEMU），标签为版本号与 `latest`：
+每次推送到 `main` 或推送 `v*` 标签时，`Docker` 工作流都会在原生 `linux/amd64` 与 `linux/arm64` Runner 上分别构建，再合并为多架构镜像（不使用 QEMU）：
+
+- `main` 分支推送：`latest` + `sha-<提交短 SHA>`
+- `v*` 标签推送：版本号（如 `v1.0.1`）+ `latest`
 
 ```bash
 docker pull ghcr.io/xushier/iconhub:latest
