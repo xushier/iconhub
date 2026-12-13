@@ -130,12 +130,37 @@ export default function SettingsModal({
               spellCheck={false}
             />
           </label>
+          <div className="stack-field">
+            <span>拉取/推送代理</span>
+            <Segmented
+              full
+              value={draft.repo.proxyType || 'none'}
+              onChange={(proxyType) => patchRepo({ proxyType })}
+              options={[
+                { value: 'none', label: '不使用' },
+                { value: 'http', label: 'HTTP' },
+                { value: 'socks5', label: 'SOCKS5' },
+              ]}
+            />
+          </div>
+          {draft.repo.proxyType !== 'none' ? (
+            <label className="stack-field">
+              <span>代理地址</span>
+              <input
+                value={draft.repo.proxy}
+                onChange={(e) => patchRepo({ proxy: e.target.value })}
+                placeholder="127.0.0.1:7890（可带账号密码 user:pass@host:port）"
+                spellCheck={false}
+              />
+            </label>
+          ) : null}
           <div className="repo-summary">
             <div className={`repo-state ${repoInfo?.exists ? 'is-ok' : 'is-warn'}`}>
               <Icon name={repoInfo?.exists ? 'check' : 'warning'} size={14} />
               {repoInfo?.exists ? '项目文件夹有效' : '项目文件夹未配置'}
               {repoInfo?.isGit ? ' · Git' : ''}
               {repoInfo?.hasToken ? ' · 已配置 Token' : ''}
+              {repoInfo?.hasProxy ? ' · 已配置代理' : ''}
             </div>
             <div className="repo-counts">
               <span>圆角 {counts['border-radius'] || 0}</span>

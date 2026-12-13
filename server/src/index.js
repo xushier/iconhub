@@ -6,12 +6,28 @@ import { authGuard } from './auth.js';
 import { ensureDirs, WEB_DIST } from './paths.js';
 import { loadStore } from './lib/store.js';
 import { loadConfig } from './config.js';
-import { ensureRepoIndex } from './lib/repo.js';
+import { ensureRepoIndex, prepareRepo } from './lib/repo.js';
 
 ensureDirs();
-loadConfig();
+const config = loadConfig();
 loadStore();
 ensureRepoIndex();
+
+/** 启动时自动拉取：空目录自动克隆，已有仓库自动 git pull */
+async function autoSyncRepo() {
+  const cfg = config?.repo;
+  if (!cfg?.path || !cfg.url) return;
+  try {
+    const result = await prepareRepo({
+      pull: true,
+      onLog: (level, text) => console.log(`[repo] ${level}: ${text}`),
+    });
+    if (result.cloned) console.log('[repo] 已自动克隆项目仓库');
+    else if (result.pulled) console.log('[repo] 已自动拉取最新代码');
+  } catch (err) {
+    console.warn('[repo] 自动拉取失败:', err.message);
+  }
+}
 
 const app = express();
 app.disable('x-powered-by');
@@ -44,4 +60,5 @@ app.use((err, req, res, next) => {
 const port = Number(process.env.PORT || 8901);
 app.listen(port, '0.0.0.0', () => {
   console.log(`HD-Icons Studio API 已启动: http://localhost:${port}`);
+  void autoSyncRepo();
 });

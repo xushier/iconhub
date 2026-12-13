@@ -101,6 +101,8 @@ export interface RepoInfo {
   isGit: boolean;
   url: string;
   hasToken: boolean;
+  proxyType: 'none' | 'http' | 'socks5';
+  hasProxy: boolean;
   dirs: Record<Category, string>;
   compress: { engine: string; hasTinypngKey: boolean };
   index: {
@@ -120,6 +122,8 @@ export interface AppConfig {
     path: string;
     url: string;
     token: string;
+    proxyType: 'none' | 'http' | 'socks5';
+    proxy: string;
     dirs: Record<string, string>;
   };
   compress: { engine: 'auto' | 'local' | 'tinypng' | 'both'; tinypngKey: string };

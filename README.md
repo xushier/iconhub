@@ -50,6 +50,7 @@ cp .env.example .env
 | `HD_ICONS_REPO` | 项目文件夹（绝对路径或相对 compose 文件） | `../HD-Icons` |
 | `REPO_URL` | GitHub 仓库地址（也可在应用内填写） | 空 |
 | `REPO_TOKEN` | GitHub Access Token（也可在应用内填写） | 空 |
+| `REPO_PROXY` | 拉取/推送代理，如 `http://127.0.0.1:7890` 或 `socks5h://127.0.0.1:1080`（也可在应用内填写） | 空 |
 | `TINIFY_KEY` | TinyPNG API Key，留空则只用本地压缩 | 空 |
 | `AUTH_USERNAME` | 登录用户名 | `admin` |
 | `AUTH_PASSWORD` | 登录密码 | `admin` |

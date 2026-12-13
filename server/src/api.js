@@ -44,7 +44,7 @@ import {
   takenNames,
 } from './lib/repo.js';
 import { buildRepo } from './lib/repoBuild.js';
-import { gitPushAll } from './lib/git.js';
+import { gitPushAll, normalizeProxy } from './lib/git.js';
 import { scanPage, fetchImageBuffer, remoteThumb } from './lib/crawler.js';
 import { nextAvailable, sanitizeName } from './lib/names.js';
 import { hamming } from './lib/util.js';
@@ -391,6 +391,7 @@ export function createApi() {
       const result = await gitPushAll(cfg.repo.path, {
         url: cfg.repo.url,
         token: cfg.repo.token,
+        proxy: normalizeProxy(cfg.repo.proxyType, cfg.repo.proxy),
         message: String(req.body?.message || 'chore(icons): update icons'),
         onLog: (level, text) => logs.push({ level, text }),
       });
@@ -625,8 +626,9 @@ export function createApi() {
       let notice = '';
       if (cfg.repo.path) {
         try {
-          const prepared = await prepareRepo({});
+          const prepared = await prepareRepo({ pull: true });
           if (prepared.cloned) notice = '项目文件夹为空，已根据 GitHub 地址自动克隆';
+          else if (prepared.pulled) notice = '已自动拉取远程更新';
         } catch (err) {
           notice = err.message;
         }

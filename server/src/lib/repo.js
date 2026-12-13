@@ -8,7 +8,7 @@ import { DATA_DIR } from '../paths.js';
 import { dhash, exists, sha256, toPosix } from './util.js';
 import { getAssets, getOutbox } from './store.js';
 import { folderOf, nextAvailable, sanitizeName } from './names.js';
-import { authUrl, gitInfoAt, gitPullAll, redactUrl, run } from './git.js';
+import { authUrl, gitInfoAt, gitPullAll, normalizeProxy, proxyArgs, redactUrl, run } from './git.js';
 
 const INDEX_FILE = path.join(DATA_DIR, 'repo-index.json');
 const CACHE_FILE = path.join(DATA_DIR, 'repo-hash-cache.json');
@@ -66,6 +66,8 @@ export function repoStatus() {
     isGit: repoExists && exists(path.join(root, '.git')),
     url: redactUrl(cfg.repo.url || ''),
     hasToken: !!cfg.repo.token,
+    proxyType: cfg.repo.proxyType || 'none',
+    hasProxy: !!normalizeProxy(cfg.repo.proxyType, cfg.repo.proxy),
     dirs: cfg.repo.dirs,
     compress: { engine: getConfig().compress.engine, hasTinypngKey: !!getConfig().compress.tinypngKey },
     index: {
@@ -92,21 +94,36 @@ export async function prepareRepo({ pull = false, onLog } = {}) {
   const entries = await fsp.readdir(root);
   const isGit = exists(path.join(root, '.git'));
   const mask = (text) => (cfg.repo.token ? String(text).split(cfg.repo.token).join('***') : text);
+  const proxy = normalizeProxy(cfg.repo.proxyType, cfg.repo.proxy);
+  const via = proxy ? `（代理 ${proxy}）` : '';
   let cloned = false;
-  if (!isGit && entries.length === 0) {
+  let pulled = false;
+  if (isGit) {
+    if (pull) {
+      await gitPullAll(root, { url: cfg.repo.url, token: cfg.repo.token, proxy, onLog });
+      pulled = true;
+    }
+  } else if (entries.length === 0) {
     if (!cfg.repo.url) throw new Error('项目文件夹为空，请先填写 GitHub 仓库地址');
-    onLog?.('info', `文件夹为空，正在克隆 ${redactUrl(cfg.repo.url)} …`);
-    const res = await run('git', ['clone', '--depth', '1', authUrl(cfg.repo.url, cfg.repo.token), '.'], root, 600000);
+    onLog?.('info', `文件夹为空，正在克隆 ${redactUrl(cfg.repo.url)} ${via}…`);
+    const res = await run(
+      'git',
+      [...proxyArgs(proxy), 'clone', '--depth', '1', authUrl(cfg.repo.url, cfg.repo.token), '.'],
+      root,
+      600000,
+    );
     if (res.code !== 0) {
-      throw new Error('git clone 失败: ' + mask((res.stderr || res.stdout).trim()));
+      throw new Error('git clone 失败' + via + ': ' + mask((res.stderr || res.stdout).trim()));
     }
     cloned = true;
     onLog?.('ok', '项目已克隆到本地文件夹');
-  } else if (pull && isGit) {
-    await gitPullAll(root, { url: cfg.repo.url, token: cfg.repo.token, onLog });
+  } else {
+    throw new Error(
+      '项目文件夹非空且不是 Git 仓库，无法自动克隆；请选择空文件夹，或选择已克隆好的仓库目录',
+    );
   }
   await reindexRepo();
-  return { cloned, pulled: pull, path: root };
+  return { cloned, pulled, path: root };
 }
 
 /** 项目里所有已存在的图标名（用于命名建议/防重复） */

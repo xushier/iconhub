@@ -13,6 +13,7 @@ services:
       REPO_PATH: /repo
       REPO_URL: "${REPO_URL:-}"
       REPO_TOKEN: "${REPO_TOKEN:-}"
+      REPO_PROXY: "${REPO_PROXY:-}"
       TZ: Asia/Shanghai
       TINIFY_KEY: "${TINIFY_KEY:-}"
       AUTH_USERNAME: "${AUTH_USERNAME:-admin}"

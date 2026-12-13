@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AppConfig, Bootstrap, OutboxItem, RepoInfo } from '../types';
-import { Button, Icon, IconButton, toast } from '../ui';
+import { Button, Icon, IconButton, Segmented, toast } from '../ui';
 import { formatBytes } from '../design';
+
+type ViewMode = 'grid' | 'compact' | 'list';
+const VIEW_KEY = 'hd-icons-outbox-view';
 
 const CATEGORY_TEXT: Record<string, string> = {
   'border-radius': '圆角矩形',
@@ -50,6 +53,14 @@ export default function OutboxView({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const known = useRef<Set<string>>(new Set());
   const [deleting, setDeleting] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<ViewMode>(() => {
+    const saved = localStorage.getItem(VIEW_KEY);
+    return saved === 'grid' || saved === 'compact' || saved === 'list' ? saved : 'grid';
+  });
+
+  useEffect(() => {
+    localStorage.setItem(VIEW_KEY, viewMode);
+  }, [viewMode]);
 
   useEffect(() => {
     const stagedIds = new Set(staged.map((item) => item.id));
@@ -97,6 +108,37 @@ export default function OutboxView({
     { label: '在项目页手动统一推送', ok: false },
   ];
 
+  function downloadName(item: OutboxItem) {
+    return `${item.name}.${item.category === 'svg' ? 'svg' : 'png'}`;
+  }
+
+  function renderActions(item: OutboxItem) {
+    return (
+      <div className="asset-actions" onClick={(e) => e.stopPropagation()}>
+        <a
+          className="asset-action"
+          title="下载"
+          href={item.originalUrl}
+          download={downloadName(item)}
+        >
+          <Icon name="download" size={14} />
+        </a>
+        <button type="button" className="asset-action" title="继续编辑" onClick={() => onEdit(item)}>
+          <Icon name="palette" size={14} />
+        </button>
+        <button
+          type="button"
+          className="asset-action is-danger"
+          title="移出队列"
+          disabled={deleting === item.id}
+          onClick={() => void remove(item)}
+        >
+          <Icon name="trash" size={14} />
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="view">
       <div className="page-head">
@@ -107,6 +149,15 @@ export default function OutboxView({
           </p>
         </div>
         <div className="page-head-actions">
+          <Segmented
+            value={viewMode}
+            onChange={setViewMode}
+            options={[
+              { value: 'grid' as const, label: '标准', icon: 'grid' },
+              { value: 'compact' as const, label: '紧凑', icon: 'gridSmall' },
+              { value: 'list' as const, label: '列表', icon: 'list' },
+            ]}
+          />
           <Button icon="image" onClick={onBackToLibrary}>
             返回素材库
           </Button>
@@ -142,42 +193,87 @@ export default function OutboxView({
                 </label>
                 <span className="muted-text">按加入顺序发布 · 原始图会保留在本地 data/originals</span>
               </div>
-              <div className="outbox-list">
-                {staged.map((item) => (
-                  <div
-                    key={item.id}
-                    className={`outbox-row ${selected.has(item.id) ? 'is-selected' : ''}`}
-                    onClick={() => toggle(item.id)}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={selected.has(item.id)}
-                      onChange={() => toggle(item.id)}
-                      onClick={(e) => e.stopPropagation()}
-                    />
-                    <div className="outbox-thumb">
-                      <img src={item.previewUrl} alt={item.name} loading="lazy" draggable={false} />
-                    </div>
-                    <div className="outbox-info">
-                      <b>{item.name}</b>
-                      <span>
-                        {CATEGORY_TEXT[item.category] || item.category} · {item.sourceKind === 'svg' ? 'SVG 素材' : '位图素材'}
-                      </span>
-                    </div>
-                    <span className={`chip chip-${item.category}`}>{CATEGORY_TEXT[item.category] || item.category}</span>
-                    <span className="outbox-size">{formatBytes(item.originalSize)}</span>
-                    <div className="outbox-actions" onClick={(e) => e.stopPropagation()}>
-                      <IconButton icon="palette" label="继续编辑" onClick={() => onEdit(item)} />
-                      <IconButton
-                        icon="trash"
-                        label="移出队列"
-                        disabled={deleting === item.id}
-                        onClick={() => void remove(item)}
+              {viewMode === 'list' ? (
+                <div className="outbox-list">
+                  {staged.map((item) => (
+                    <div
+                      key={item.id}
+                      className={`outbox-row ${selected.has(item.id) ? 'is-selected' : ''}`}
+                      onClick={() => toggle(item.id)}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selected.has(item.id)}
+                        onChange={() => toggle(item.id)}
+                        onClick={(e) => e.stopPropagation()}
                       />
+                      <div className="outbox-thumb">
+                        <img src={item.previewUrl} alt={item.name} loading="lazy" draggable={false} />
+                      </div>
+                      <div className="outbox-info">
+                        <b>{item.name}</b>
+                        <span>
+                          {CATEGORY_TEXT[item.category] || item.category} · {item.sourceKind === 'svg' ? 'SVG 素材' : '位图素材'}
+                        </span>
+                      </div>
+                      <span className={`chip chip-${item.category}`}>{CATEGORY_TEXT[item.category] || item.category}</span>
+                      <span className="outbox-size">{formatBytes(item.originalSize)}</span>
+                      <div className="outbox-actions" onClick={(e) => e.stopPropagation()}>
+                        <IconButton
+                          icon="download"
+                          label="下载"
+                          onClick={() => {
+                            const link = document.createElement('a');
+                            link.href = item.originalUrl;
+                            link.download = downloadName(item);
+                            link.click();
+                          }}
+                        />
+                        <IconButton icon="palette" label="继续编辑" onClick={() => onEdit(item)} />
+                        <IconButton
+                          icon="trash"
+                          label="移出队列"
+                          disabled={deleting === item.id}
+                          onClick={() => void remove(item)}
+                        />
+                      </div>
                     </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              ) : (
+                <div className={`asset-grid ${viewMode === 'compact' ? 'is-compact' : ''}`}>
+                  {staged.map((item) => (
+                    <article
+                      key={item.id}
+                      className={`asset-card outbox-card ${selected.has(item.id) ? 'is-selected' : ''}`}
+                      onClick={() => toggle(item.id)}
+                    >
+                      <div className="asset-thumb">
+                        <img src={item.previewUrl} alt={item.name} loading="lazy" draggable={false} />
+                        <label className="outbox-check" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            checked={selected.has(item.id)}
+                            onChange={() => toggle(item.id)}
+                          />
+                        </label>
+                        <span className={`badge badge-kind is-repo`}>
+                          {CATEGORY_TEXT[item.category] || item.category}
+                        </span>
+                        {renderActions(item)}
+                      </div>
+                      <div className="asset-meta">
+                        <div className="asset-name" title={item.name}>
+                          {item.name}
+                        </div>
+                        <div className="asset-sub">
+                          {CATEGORY_TEXT[item.category] || item.category} · {formatBytes(item.originalSize)}
+                        </div>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
             </>
           )}
         </div>

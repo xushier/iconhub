@@ -209,7 +209,7 @@ export function Segmented<T extends string>({
   full,
 }: {
   value: T;
-  options: Array<{ value: T; label: string; icon?: string }>;
+  options: Array<{ value: T; label: string; icon?: string; count?: number | string }>;
   onChange: (value: T) => void;
   full?: boolean;
 }) {
@@ -235,6 +235,7 @@ export function Segmented<T extends string>({
         >
           {opt.icon ? <Icon name={opt.icon} size={14} /> : null}
           {opt.label}
+          {opt.count !== undefined ? <span className="seg-count">{opt.count}</span> : null}
         </button>
       ))}
     </div>

@@ -7,7 +7,7 @@ import {
   Icon,
   IconButton,
   Modal,
-  Tabs,
+  Segmented,
   toast,
 } from '../ui';
 import { formatBytes } from '../design';
@@ -237,17 +237,22 @@ export default function RepoView({
         </div>
       </div>
 
-      <Tabs
-        className="repo-tabs"
-        value={category}
-        onChange={setCategory}
-        options={[
-          { value: 'all', label: '全部', count: total },
-          { value: 'border-radius', label: '圆角矩形', count: Number(counts['border-radius'] || 0) },
-          { value: 'circle', label: '圆形', count: Number(counts.circle || 0) },
-          { value: 'svg', label: '矢量', count: Number(counts.svg || 0) },
-        ]}
-      />
+      <div className="repo-filter">
+        <Segmented
+          value={category}
+          onChange={setCategory}
+          options={[
+            { value: 'all', label: '全部', count: total },
+            {
+              value: 'border-radius',
+              label: '圆角矩形',
+              count: Number(counts['border-radius'] || 0),
+            },
+            { value: 'circle', label: '圆形', count: Number(counts.circle || 0) },
+            { value: 'svg', label: '矢量', count: Number(counts.svg || 0) },
+          ]}
+        />
+      </div>
 
       <div className="folder-bar">
         <button

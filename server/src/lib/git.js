@@ -24,6 +24,21 @@ export function run(cmd, args, cwd, timeout = 300000) {
   });
 }
 
+/** 把配置里的代理规整成 git 可识别的 URL：HTTP 用 http://，SOCKS5 用 socks5h://（远端解析） */
+export function normalizeProxy(proxyType, proxy) {
+  const raw = String(proxy || '').trim();
+  if (!raw || !proxyType || proxyType === 'none') return '';
+  let body = raw.replace(/^(?:https?|socks5h?):\/\//i, '').replace(/\/+$/, '');
+  if (!body) return '';
+  return `${proxyType === 'socks5' ? 'socks5h' : 'http'}://${body}`;
+}
+
+/** git 的代理参数，同时作用于 http 与 https 远端 */
+export function proxyArgs(proxy) {
+  if (!proxy) return [];
+  return ['-c', `http.proxy=${proxy}`, '-c', `https.proxy=${proxy}`];
+}
+
 /** 去掉 URL 中的账号密码，避免把 Token 显示到界面上 */
 export function redactUrl(raw) {
   if (!raw) return '';
@@ -87,7 +102,15 @@ async function branchOf(repoRoot) {
  */
 export async function gitPushAll(
   repoRoot,
-  { url = '', token = '', message = '', authorName = '', authorEmail = '', onLog } = {},
+  {
+    url = '',
+    token = '',
+    message = '',
+    authorName = '',
+    authorEmail = '',
+    proxy = '',
+    onLog,
+  } = {},
 ) {
   const say = (level, text) => onLog?.(level, text);
   if (!exists(path.join(repoRoot, '.git'))) {
@@ -125,31 +148,38 @@ export async function gitPushAll(
   const remote = url || (await remoteOf(repoRoot));
   if (!remote) throw new Error('未配置 GitHub 仓库地址');
   const target = authUrl(remote, token);
-  res = await run('git', ['push', target, `HEAD:${branch}`], repoRoot, 600000);
+  const via = proxy ? `（代理 ${proxy}）` : '';
+  res = await run('git', [...proxyArgs(proxy), 'push', target, `HEAD:${branch}`], repoRoot, 600000);
   if (res.code !== 0) {
-    res = await run('git', ['push', '-u', 'origin', `HEAD:${branch}`], repoRoot, 600000);
+    res = await run('git', [...proxyArgs(proxy), 'push', '-u', 'origin', `HEAD:${branch}`], repoRoot, 600000);
   }
   if (res.code !== 0) {
-    throw new Error('git push 失败: ' + mask((res.stderr || res.stdout).trim(), token));
+    throw new Error('git push 失败' + via + ': ' + mask((res.stderr || res.stdout).trim(), token));
   }
-  say('ok', `已推送到 ${redactUrl(remote)}（${branch}）`);
+  say('ok', `已推送到 ${redactUrl(remote)}（${branch}）${via}`);
   return { committed, pushed: true, changed: changedCount };
 }
 
 /**
  * 拉取远程更新（fast-forward）
  */
-export async function gitPullAll(repoRoot, { url = '', token = '', onLog } = {}) {
+export async function gitPullAll(repoRoot, { url = '', token = '', proxy = '', onLog } = {}) {
   const say = (level, text) => onLog?.(level, text);
   if (!exists(path.join(repoRoot, '.git'))) throw new Error('项目文件夹不是 git 仓库');
   const branch = await branchOf(repoRoot);
   const remote = url || (await remoteOf(repoRoot));
   if (!remote) throw new Error('未配置 GitHub 仓库地址');
   const target = authUrl(remote, token);
-  say('info', `正在拉取 ${redactUrl(remote)}（${branch}）…`);
-  const res = await run('git', ['pull', '--ff-only', target, branch], repoRoot, 600000);
+  const via = proxy ? `（代理 ${proxy}）` : '';
+  say('info', `正在拉取 ${redactUrl(remote)}（${branch}）${via}…`);
+  const res = await run(
+    'git',
+    [...proxyArgs(proxy), 'pull', '--ff-only', target, branch],
+    repoRoot,
+    600000,
+  );
   if (res.code !== 0) {
-    throw new Error('git pull 失败: ' + mask((res.stderr || res.stdout).trim(), token));
+    throw new Error('git pull 失败' + via + ': ' + mask((res.stderr || res.stdout).trim(), token));
   }
   say('ok', '项目已更新到最新');
   return { ok: true, branch };

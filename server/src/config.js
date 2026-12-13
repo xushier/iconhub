@@ -9,6 +9,8 @@ const DEFAULT_CONFIG = {
     path: process.env.REPO_PATH || '',
     url: process.env.REPO_URL || '',
     token: process.env.REPO_TOKEN || '',
+    proxyType: process.env.REPO_PROXY ? 'http' : 'none',
+    proxy: process.env.REPO_PROXY || '',
     dirs: {
       'border-radius': 'border-radius',
       circle: 'circle',
@@ -59,6 +61,12 @@ export function loadConfig() {
   if (process.env.REPO_PATH && !current.repo.path) current.repo.path = process.env.REPO_PATH;
   if (process.env.REPO_URL && !current.repo.url) current.repo.url = process.env.REPO_URL;
   if (process.env.REPO_TOKEN && !current.repo.token) current.repo.token = process.env.REPO_TOKEN;
+  if (process.env.REPO_PROXY) {
+    current.repo.proxy = process.env.REPO_PROXY;
+    if (!current.repo.proxyType || current.repo.proxyType === 'none') {
+      current.repo.proxyType = /^socks/i.test(process.env.REPO_PROXY) ? 'socks5' : 'http';
+    }
+  }
   if (process.env.TINIFY_KEY) current.compress.tinypngKey = process.env.TINIFY_KEY;
   return current;
 }
