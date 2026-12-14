@@ -1,11 +1,22 @@
 export type ShapeKey = 'rounded' | 'circle';
 export type Category = 'border-radius' | 'circle' | 'svg';
 
+export interface ShadowSpec {
+  enabled: boolean;
+  color: string;
+  opacity: number;
+  distance: number;
+  angle: number;
+  spread: number;
+  size: number;
+}
+
 export interface Spec {
   shape: ShapeKey;
   bg: { type: 'solid' | 'gradient' | 'none'; color: string; color2: string; angle: number; opacity: number };
   outline: { enabled: boolean; color: string; width: number; opacity: number };
-  shadow: { enabled: boolean; color: string; blur: number; x: number; y: number; opacity: number };
+  innerGlow: { enabled: boolean; color: string; opacity: number; size: number; choke: number };
+  shadow: ShadowSpec;
   glow: { enabled: boolean; color: string; blur: number; opacity: number };
   subject: {
     x: number;
@@ -14,7 +25,7 @@ export interface Spec {
     rotation: number;
     fit: 'contain' | 'cover';
     opacity: number;
-    shadow: { enabled: boolean; color: string; blur: number; x: number; y: number; opacity: number };
+    shadow: ShadowSpec;
     tint: 'original' | 'tint' | 'invert';
     tintColor: string;
   };

@@ -10,7 +10,7 @@ const cache = new Map();
 export async function resolveSubject(asset, { tint = null, invert = false } = {}) {
   const base = dataPath(SUBDIRS.subjects, `${asset.id}.png`);
   if (!tint && !invert) return base;
-  const key = sha256(`${asset.id}|${tint || ''}|${invert ? 1 : 0}|${asset.subjectWidth}x${asset.subjectHeight}`).slice(
+  const key = sha256(`${asset.id}|v2|${tint || ''}|${invert ? 1 : 0}|${asset.subjectWidth}x${asset.subjectHeight}`).slice(
     0,
     16,
   );
@@ -26,11 +26,17 @@ export async function resolveSubject(asset, { tint = null, invert = false } = {}
       const meta = await sharp(buffer).ensureAlpha().metadata();
       const width = meta.width;
       const height = meta.height;
-      const alpha = await sharp(buffer).ensureAlpha().extractChannel(3).raw().toBuffer();
-      buffer = await sharp({ create: { width, height, channels: 3, background: tint } })
-        .joinChannel(alpha, { raw: { width, height, channels: 1 } })
-        .png()
-        .toBuffer();
+      const { isOpaque } = await sharp(buffer).stats();
+      if (isOpaque) {
+        // 不透明图片（如 JPG/照片）按亮度着色，避免整块变成纯色
+        buffer = await sharp(buffer).tint(tint).png().toBuffer();
+      } else {
+        const alpha = await sharp(buffer).ensureAlpha().extractChannel(3).raw().toBuffer();
+        buffer = await sharp({ create: { width, height, channels: 3, background: tint } })
+          .joinChannel(alpha, { raw: { width, height, channels: 1 } })
+          .png()
+          .toBuffer();
+      }
     }
     await fsp.writeFile(out, buffer);
     return out;

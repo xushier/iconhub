@@ -7,6 +7,7 @@ import {
   subjectCorners,
   subjectMetrics,
 } from '@shared/compose.js';
+import { SHAPES } from '@shared/shapes.js';
 import type { Asset, Category, OutboxItem, ShapeKey, Spec } from '../types';
 import { api } from '../api';
 import {
@@ -45,6 +46,63 @@ const CATEGORY_TEXT: Record<Category, string> = {
   circle: '圆形',
   svg: '矢量',
 };
+
+/** PS 式投影参数：颜色 / 不透明度 / 距离 / 角度 / 扩展 / 大小 */
+function ShadowFields({
+  value,
+  onChange,
+}: {
+  value: Spec['shadow'];
+  onChange: (patch: Partial<Spec['shadow']>) => void;
+}) {
+  return (
+    <>
+      <ColorField label="阴影颜色" value={value.color} onChange={(color) => onChange({ color })} />
+      <SliderField
+        label="不透明度"
+        value={value.opacity}
+        min={0}
+        max={1}
+        step={0.01}
+        onChange={(opacity) => onChange({ opacity })}
+      />
+      <div className="field-pair">
+        <NumberField
+          label="距离"
+          value={Math.round(value.distance)}
+          min={0}
+          max={160}
+          suffix="px"
+          onChange={(distance) => onChange({ distance })}
+        />
+        <NumberField
+          label="角度"
+          value={Math.round(value.angle)}
+          min={0}
+          max={360}
+          suffix="°"
+          onChange={(angle) => onChange({ angle })}
+        />
+      </div>
+      <SliderField
+        label="扩展"
+        value={value.spread}
+        min={0}
+        max={100}
+        suffix="%"
+        onChange={(spread) => onChange({ spread })}
+      />
+      <SliderField
+        label="大小"
+        value={value.size}
+        min={0}
+        max={120}
+        suffix="px"
+        onChange={(size) => onChange({ size })}
+      />
+    </>
+  );
+}
 
 function initialState(asset: Asset, item: OutboxItem | null): EditState {
   const spec = item ? normalizeSpec(item.spec) : specForAsset(asset, 'rounded');
@@ -89,8 +147,10 @@ export default function Editor({
 
   const [draftStatus, setDraftStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [saving, setSaving] = useState(false);
+  const [downloading, setDownloading] = useState<'' | 'png' | 'svg'>('');
   const [nameCheck, setNameCheck] = useState<NameCheck | null>(null);
-  const [previewBg, setPreviewBg] = useState<'dark' | 'light' | 'checker'>('dark');
+  const [previewBg, setPreviewBg] = useState<'dark' | 'light' | 'checker'>('checker');
+  const [showGuides, setShowGuides] = useState(true);
   const [canvasSize, setCanvasSize] = useState(520);
   const [dragMode, setDragMode] = useState<'move' | 'scale' | 'rotate' | null>(null);
   const [guides, setGuides] = useState({ x: false, y: false });
@@ -340,6 +400,12 @@ export default function Editor({
       spec: normalizeSpec({ ...prev.spec, glow: { ...prev.spec.glow, ...patch } }),
     }));
   }
+  function patchInnerGlow(patch: Partial<Spec['innerGlow']>) {
+    apply((prev) => ({
+      ...prev,
+      spec: normalizeSpec({ ...prev.spec, innerGlow: { ...prev.spec.innerGlow, ...patch } }),
+    }));
+  }
   function patchSubject(patch: Partial<Spec['subject']>) {
     apply((prev) => ({
       ...prev,
@@ -533,14 +599,32 @@ export default function Editor({
     }
   }
 
-  async function saveInverse() {
-    const preset = PRESETS.find((item) => item.key === 'swap');
+  async function download(format: 'png' | 'svg') {
+    const source = latest.current;
+    setDownloading(format);
+    try {
+      const blob = await api.render(format, { assetId: asset.id, spec: source.spec, size: 1024 });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${(source.name.trim() || 'icon')}-1024.${format}`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+      toast(`已下载 ${format.toUpperCase()} · 1024×1024`, 'success');
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    } finally {
+      setDownloading('');
+    }
+  }
+
+  /** 底部「反色」：立即在画布上切换反相效果，不写入待发布队列 */
+  function toggleInvert() {
+    const preset = PRESETS.find((item) => item.key === 'invert');
     if (!preset) return;
-    const baseName = currentRef.current.name.replace(/-inverse$/, '');
-    await saveToOutbox('stay', {
-      spec: preset.apply(currentRef.current.spec, asset),
-      name: `${baseName}-inverse`,
-    });
+    patchSpec(preset.apply(currentRef.current.spec, asset));
   }
 
   const otherAssetsWithName = (nameCheck?.assetsWithName || []).filter((item) => item.id !== asset.id);
@@ -599,6 +683,14 @@ export default function Editor({
           </span>
           <IconButton icon="undo" label="撤销 (Ctrl+Z)" disabled={!canUndo} onClick={undo} />
           <IconButton icon="redo" label="重做 (Ctrl+Shift+Z)" disabled={!canRedo} onClick={redo} />
+          <Button icon="download" loading={downloading === 'png'} onClick={() => void download('png')}>
+            下载 PNG
+          </Button>
+          {asset.kind === 'svg' ? (
+            <Button icon="download" loading={downloading === 'svg'} onClick={() => void download('svg')}>
+              下载 SVG
+            </Button>
+          ) : null}
           <Button icon="layers" onClick={onOpenOutbox}>
             待发布
           </Button>
@@ -613,7 +705,8 @@ export default function Editor({
           <div className="stage-toolbar">
             <div className="stage-hint">
               <Icon name="info" size={14} />
-              拖拽移动 · 四角缩放 · 顶部圆点旋转 · 方向键微调
+              <b className="stage-output">输出区 1024 × 1024 px</b>
+              <span className="stage-tip">拖拽移动 · 四角缩放 · 顶部圆点旋转 · 方向键微调</span>
             </div>
             <div className="stage-tools">
               <Segmented
@@ -624,6 +717,12 @@ export default function Editor({
                   { value: 'light' as const, label: '浅色' },
                   { value: 'checker' as const, label: '透明' },
                 ]}
+              />
+              <IconButton
+                icon="grid"
+                label={showGuides ? '隐藏 1024 参考线' : '显示 1024 参考线'}
+                active={showGuides}
+                onClick={() => setShowGuides((value) => !value)}
               />
               <IconButton
                 icon="refresh"
@@ -649,6 +748,17 @@ export default function Editor({
                 onPointerCancel={endDrag}
               >
                 <rect x="0" y="0" width="1024" height="1024" fill="transparent" />
+                {showGuides ? (
+                  <g className="canvas-frame">
+                    <path className="shape-guide" d={SHAPES[current.spec.shape].d} />
+                    <path className="corner-mark" d="M6 92V6h86" />
+                    <path className="corner-mark" d="M932 6h86v86" />
+                    <path className="corner-mark" d="M1018 932v86h-86" />
+                    <path className="corner-mark" d="M92 1018H6v-86" />
+                    <line className="center-mark" x1="512" y1="484" x2="512" y2="540" />
+                    <line className="center-mark" x1="484" y1="512" x2="540" y2="512" />
+                  </g>
+                ) : null}
                 {guides.x ? <line className="guide" x1="512" y1="0" x2="512" y2="1024" /> : null}
                 {guides.y ? <line className="guide" x1="0" y1="512" x2="1024" y2="512" /> : null}
                 <g className="selection">
@@ -668,6 +778,7 @@ export default function Editor({
                   ))}
                 </g>
               </svg>
+              <span className="canvas-size-badge">输出区 1024 × 1024 px</span>
             </div>
           </div>
 
@@ -820,10 +931,10 @@ export default function Editor({
               )}
             </Section>
 
-            <Section title="轮廓" icon="image" defaultOpen={false}>
+            <Section title="轮廓与内发光" icon="image" defaultOpen={false}>
               <Switch
                 checked={current.spec.outline.enabled}
-                label="显示内描边"
+                label="内描边"
                 onChange={(enabled) => patchOutline({ enabled })}
               />
               {current.spec.outline.enabled ? (
@@ -851,38 +962,55 @@ export default function Editor({
                   />
                 </>
               ) : null}
+              <div className="section-divider" />
+              <Switch
+                checked={current.spec.innerGlow.enabled}
+                label="内发光"
+                onChange={(enabled) => patchInnerGlow({ enabled })}
+              />
+              {current.spec.innerGlow.enabled ? (
+                <>
+                  <ColorField
+                    label="发光颜色"
+                    value={current.spec.innerGlow.color}
+                    onChange={(color) => patchInnerGlow({ color })}
+                  />
+                  <SliderField
+                    label="不透明度"
+                    value={current.spec.innerGlow.opacity}
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    onChange={(opacity) => patchInnerGlow({ opacity })}
+                  />
+                  <SliderField
+                    label="大小"
+                    value={current.spec.innerGlow.size}
+                    min={0}
+                    max={120}
+                    suffix="px"
+                    onChange={(size) => patchInnerGlow({ size })}
+                  />
+                  <SliderField
+                    label="阻塞"
+                    value={Math.round(current.spec.innerGlow.choke * 100)}
+                    min={0}
+                    max={100}
+                    suffix="%"
+                    onChange={(choke) => patchInnerGlow({ choke: choke / 100 })}
+                  />
+                </>
+              ) : null}
             </Section>
 
-            <Section title="背景阴影与发光" icon="layers" defaultOpen={false}>
+            <Section title="投影与发光" icon="layers" defaultOpen={false}>
               <Switch
                 checked={current.spec.shadow.enabled}
                 label="背景投影"
                 onChange={(enabled) => patchShadow({ enabled })}
               />
               {current.spec.shadow.enabled ? (
-                <>
-                  <ColorField label="阴影颜色" value={current.spec.shadow.color} onChange={(color) => patchShadow({ color })} />
-                  <SliderField
-                    label="模糊"
-                    value={current.spec.shadow.blur}
-                    min={0}
-                    max={80}
-                    suffix="px"
-                    onChange={(blur) => patchShadow({ blur })}
-                  />
-                  <div className="field-pair">
-                    <NumberField label="X 偏移" value={current.spec.shadow.x} min={-48} max={48} onChange={(x) => patchShadow({ x })} />
-                    <NumberField label="Y 偏移" value={current.spec.shadow.y} min={-48} max={80} onChange={(y) => patchShadow({ y })} />
-                  </div>
-                  <SliderField
-                    label="阴影不透明度"
-                    value={current.spec.shadow.opacity}
-                    min={0}
-                    max={1}
-                    step={0.01}
-                    onChange={(opacity) => patchShadow({ opacity })}
-                  />
-                </>
+                <ShadowFields value={current.spec.shadow} onChange={patchShadow} />
               ) : null}
               <div className="section-divider" />
               <Switch checked={current.spec.glow.enabled} label="外发光" onChange={(enabled) => patchGlow({ enabled })} />
@@ -997,45 +1125,7 @@ export default function Editor({
                 onChange={(enabled) => patchSubjectShadow({ enabled })}
               />
               {current.spec.subject.shadow.enabled ? (
-                <>
-                  <ColorField
-                    label="阴影颜色"
-                    value={current.spec.subject.shadow.color}
-                    onChange={(color) => patchSubjectShadow({ color })}
-                  />
-                  <SliderField
-                    label="阴影模糊"
-                    value={current.spec.subject.shadow.blur}
-                    min={0}
-                    max={80}
-                    suffix="px"
-                    onChange={(blur) => patchSubjectShadow({ blur })}
-                  />
-                  <div className="field-pair">
-                    <NumberField
-                      label="X 偏移"
-                      value={current.spec.subject.shadow.x}
-                      min={-48}
-                      max={48}
-                      onChange={(x) => patchSubjectShadow({ x })}
-                    />
-                    <NumberField
-                      label="Y 偏移"
-                      value={current.spec.subject.shadow.y}
-                      min={-48}
-                      max={80}
-                      onChange={(y) => patchSubjectShadow({ y })}
-                    />
-                  </div>
-                  <SliderField
-                    label="阴影不透明度"
-                    value={current.spec.subject.shadow.opacity}
-                    min={0}
-                    max={1}
-                    step={0.01}
-                    onChange={(opacity) => patchSubjectShadow({ opacity })}
-                  />
-                </>
+                <ShadowFields value={current.spec.subject.shadow} onChange={patchSubjectShadow} />
               ) : null}
             </Section>
           </div>
@@ -1048,7 +1138,7 @@ export default function Editor({
               <Button size="sm" icon="chevron" onClick={() => void saveToOutbox('next')} disabled={saving}>
                 下一个
               </Button>
-              <Button size="sm" icon="copy" onClick={() => void saveInverse()} disabled={saving}>
+              <Button size="sm" icon="copy" onClick={toggleInvert} disabled={saving}>
                 反色
               </Button>
               {asset.kind === 'svg' ? (

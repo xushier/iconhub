@@ -159,4 +159,22 @@ export const api = {
       '/api/config',
       jsonInit('PUT', config),
     ),
+  render: async (
+    format: 'png' | 'svg',
+    payload: { assetId: string; spec: Spec; size?: number },
+  ): Promise<Blob> => {
+    const res = await fetch(format === 'svg' ? '/api/render.svg' : '/api/render', jsonInit('POST', payload));
+    if (res.status === 401) window.dispatchEvent(new Event('auth-required'));
+    if (!res.ok) {
+      let message = res.statusText;
+      try {
+        const data = await res.json();
+        message = data.error || message;
+      } catch {
+        /* ignore */
+      }
+      throw new Error(message || '渲染失败');
+    }
+    return res.blob();
+  },
 };

@@ -233,6 +233,19 @@ export function createApi() {
     }),
   );
 
+  // 编辑器直接下载：返回自包含的 1024 SVG
+  api.post(
+    '/render.svg',
+    wrap(async (req, res) => {
+      const asset = getAsset(req.body?.assetId);
+      if (!asset) throw new Error('素材不存在');
+      const { svg } = await renderComposition({ asset, spec: req.body?.spec, size: 1024, uid: 'download' });
+      res.set('Content-Type', 'image/svg+xml; charset=utf-8');
+      res.set('Cache-Control', 'no-store');
+      res.send(svg);
+    }),
+  );
+
   // ---------- URL 抓取 ----------
   api.post(
     '/import/scan',

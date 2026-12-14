@@ -31,7 +31,8 @@ export function DEFAULT_SPEC() {
     shape: 'rounded',
     bg: { type: 'none', color: '#ffffff', color2: '#dfe6f2', angle: 135, opacity: 1 },
     outline: { enabled: false, color: '#0b1220', width: 10, opacity: 0.1 },
-    shadow: { enabled: true, color: '#0b1220', blur: 26, x: 0, y: 12, opacity: 0.16 },
+    innerGlow: { enabled: false, color: '#ffffff', opacity: 0.6, size: 32, choke: 0.25 },
+    shadow: { enabled: true, color: '#0b1220', distance: 12, angle: 90, spread: 0, size: 26, opacity: 0.16 },
     glow: { enabled: false, color: '#ffffff', blur: 24, opacity: 0.5 },
     subject: {
       x: 512,
@@ -40,10 +41,32 @@ export function DEFAULT_SPEC() {
       rotation: 0,
       fit: 'contain',
       opacity: 1,
-      shadow: { enabled: false, color: '#0b1220', blur: 18, x: 0, y: 8, opacity: 0.22 },
+      shadow: { enabled: false, color: '#0b1220', distance: 8, angle: 90, spread: 0, size: 18, opacity: 0.22 },
       tint: 'original',
       tintColor: '#0b1220',
     },
+  };
+}
+
+/** 投影使用 PS 式参数：颜色 / 不透明度 / 距离 / 角度 / 扩展 / 大小；兼容旧的 blur + x/y 数据 */
+function normalizeShadow(input, base) {
+  const s = input && typeof input === 'object' ? input : {};
+  const legacyX = Number(s.x);
+  const legacyY = Number(s.y);
+  const hasXY = Number.isFinite(legacyX) || Number.isFinite(legacyY);
+  const legacyDistance = Math.hypot(Number.isFinite(legacyX) ? legacyX : 0, Number.isFinite(legacyY) ? legacyY : 0);
+  const legacyAngle =
+    hasXY && legacyDistance > 0
+      ? ((Math.atan2(Number.isFinite(legacyY) ? legacyY : 0, Number.isFinite(legacyX) ? legacyX : 0) * 180) / Math.PI + 360) % 360
+      : base.angle;
+  return {
+    enabled: !!s.enabled,
+    color: parseColor(s.color, base.color).hex,
+    opacity: clamp(s.opacity, 0, 1, base.opacity),
+    distance: clamp(s.distance !== undefined ? s.distance : legacyDistance, 0, 160, base.distance),
+    angle: clamp(s.angle !== undefined ? s.angle : legacyAngle, 0, 360, base.angle),
+    spread: clamp(s.spread, 0, 100, base.spread),
+    size: clamp(s.size !== undefined ? s.size : s.blur, 0, 160, base.size),
   };
 }
 
@@ -52,6 +75,7 @@ export function normalizeSpec(input) {
   const s = input && typeof input === 'object' ? input : {};
   const bg = s.bg || {};
   const outline = s.outline || {};
+  const innerGlow = s.innerGlow || {};
   const shadow = s.shadow || {};
   const glow = s.glow || {};
   const subject = s.subject || {};
@@ -75,19 +99,19 @@ export function normalizeSpec(input) {
       width: clamp(outline.width, 0, 64, 10),
       opacity: clamp(outline.opacity, 0, 1, 0.1),
     },
-    shadow: {
-      enabled: !!shadow.enabled,
-      color: parseColor(shadow.color, base.shadow.color).hex,
-      blur: clamp(shadow.blur, 0, 160, 26),
-      x: clamp(shadow.x, -160, 160, 0),
-      y: clamp(shadow.y, -160, 160, 12),
-      opacity: clamp(shadow.opacity, 0, 1, 0.16),
-    },
+    shadow: normalizeShadow(shadow, base.shadow),
     glow: {
       enabled: !!glow.enabled,
       color: parseColor(glow.color, base.glow.color).hex,
       blur: clamp(glow.blur, 0, 160, 24),
       opacity: clamp(glow.opacity, 0, 1, 0.5),
+    },
+    innerGlow: {
+      enabled: !!innerGlow.enabled,
+      color: parseColor(innerGlow.color, base.innerGlow.color).hex,
+      opacity: clamp(innerGlow.opacity, 0, 1, base.innerGlow.opacity),
+      size: clamp(innerGlow.size, 0, 160, base.innerGlow.size),
+      choke: clamp(innerGlow.choke, 0, 1, base.innerGlow.choke),
     },
     subject: {
       x: clamp(subject.x, -1024, 2048, 512),
@@ -96,14 +120,7 @@ export function normalizeSpec(input) {
       rotation: clamp(subject.rotation, -180, 180, 0),
       fit,
       opacity: clamp(subject.opacity, 0, 1, 1),
-      shadow: {
-        enabled: !!subjectShadow.enabled,
-        color: parseColor(subjectShadow.color, base.subject.shadow.color).hex,
-        blur: clamp(subjectShadow.blur, 0, 160, 18),
-        x: clamp(subjectShadow.x, -160, 160, 0),
-        y: clamp(subjectShadow.y, -160, 160, 8),
-        opacity: clamp(subjectShadow.opacity, 0, 1, 0.22),
-      },
+      shadow: normalizeShadow(subjectShadow, base.subject.shadow),
       tint,
       tintColor: parseColor(subject.tintColor, base.subject.tintColor).hex,
     },
@@ -172,33 +189,48 @@ function gradientCoords(angleDeg) {
 
 function buildEffectFilter(id, shadow, glow) {
   const effects = [];
-  if (shadow?.enabled) {
+  if (shadow?.enabled && (shadow.size > 0 || shadow.spread > 0 || shadow.distance > 0)) {
+    const rad = (shadow.angle * Math.PI) / 180;
     effects.push({
       color: parseColor(shadow.color),
       opacity: shadow.opacity,
-      blur: shadow.blur,
-      x: shadow.x,
-      y: shadow.y,
+      sigma: Math.max(0, shadow.size / 2),
+      spread: shadow.spread,
+      dx: Math.cos(rad) * shadow.distance,
+      dy: Math.sin(rad) * shadow.distance,
     });
   }
-  if (glow?.enabled) {
+  if (glow?.enabled && glow.blur > 0) {
     effects.push({
       color: parseColor(glow.color),
       opacity: glow.opacity,
-      blur: glow.blur,
-      x: 0,
-      y: 0,
+      sigma: Math.max(0, glow.blur / 2),
+      spread: 0,
+      dx: 0,
+      dy: 0,
     });
   }
   if (!effects.length) return null;
   let prims = '';
   const merge = [];
   effects.forEach((fx, i) => {
-    const sigma = Math.max(0, fx.blur / 2);
-    prims += `<feGaussianBlur in="SourceAlpha" stdDeviation="${sigma.toFixed(2)}" result="b${i}"/>`;
-    prims += `<feOffset in="b${i}" dx="${fx.x.toFixed(2)}" dy="${fx.y.toFixed(2)}" result="o${i}"/>`;
+    let source = 'SourceAlpha';
+    if (fx.spread > 0) {
+      // 扩展：先膨胀阴影轮廓，再模糊
+      const radius = Math.max(0.01, (fx.spread / 100) * Math.max(fx.sigma, 1));
+      prims += `<feMorphology in="SourceAlpha" operator="dilate" radius="${radius.toFixed(2)}" result="d${i}"/>`;
+      source = `d${i}`;
+    }
+    if (fx.sigma > 0) {
+      prims += `<feGaussianBlur in="${source}" stdDeviation="${fx.sigma.toFixed(2)}" result="b${i}"/>`;
+      source = `b${i}`;
+    }
+    if (fx.dx || fx.dy) {
+      prims += `<feOffset in="${source}" dx="${fx.dx.toFixed(2)}" dy="${fx.dy.toFixed(2)}" result="o${i}"/>`;
+      source = `o${i}`;
+    }
     prims += `<feFlood flood-color="${fx.color.hex}" flood-opacity="${(fx.opacity * fx.color.alpha).toFixed(3)}" result="f${i}"/>`;
-    prims += `<feComposite in="f${i}" in2="o${i}" operator="in" result="s${i}"/>`;
+    prims += `<feComposite in="f${i}" in2="${source}" operator="in" result="s${i}"/>`;
     merge.push(`<feMergeNode in="s${i}"/>`);
   });
   merge.push('<feMergeNode in="SourceGraphic"/>');
@@ -209,6 +241,32 @@ function buildEffectFilter(id, shadow, glow) {
       prims +
       `<feMerge>${merge.join('')}</feMerge>` +
       `</filter>`,
+  };
+}
+
+/** PS 式内发光：大小 = 模糊范围，阻塞 = 从边缘向内收缩的实心范围 */
+function buildInnerGlowFilter(id, glow) {
+  if (!glow?.enabled || glow.opacity <= 0) return null;
+  if (glow.size <= 0 && glow.choke <= 0) return null;
+  const sigma = Math.max(0, glow.size / 2);
+  const erode = Math.max(0, (glow.choke * Math.max(glow.size, 1)) / 2);
+  const color = parseColor(glow.color);
+  let prims = '';
+  let source = 'SourceAlpha';
+  if (erode > 0) {
+    prims += `<feMorphology in="SourceAlpha" operator="erode" radius="${erode.toFixed(2)}" result="e"/>`;
+    source = 'e';
+  }
+  if (sigma > 0) {
+    prims += `<feGaussianBlur in="${source}" stdDeviation="${sigma.toFixed(2)}" result="b"/>`;
+    source = 'b';
+  }
+  prims += `<feComposite in="SourceAlpha" in2="${source}" operator="out" result="band"/>`;
+  prims += `<feFlood flood-color="${color.hex}" flood-opacity="${color.alpha.toFixed(3)}" result="flood"/>`;
+  prims += `<feComposite in="flood" in2="band" operator="in" result="glow"/>`;
+  return {
+    id,
+    def: `<filter id="${id}" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB">${prims}</filter>`,
   };
 }
 
@@ -228,6 +286,7 @@ export function buildCompositionSvg({ spec: specInput, subject, imageHref, uid =
   const gradId = `${uid}-bg`;
   const bgFilter = buildEffectFilter(`${uid}-bgfx`, spec.shadow, spec.glow);
   const subjectFilter = buildEffectFilter(`${uid}-subjfx`, spec.subject.shadow, null);
+  const innerGlowFilter = buildInnerGlowFilter(`${uid}-innerglow`, spec.innerGlow);
 
   const defs = [`<clipPath id="${clipId}"><path d="${shape.d}"/></clipPath>`];
   if (spec.bg.type === 'gradient') {
@@ -241,6 +300,7 @@ export function buildCompositionSvg({ spec: specInput, subject, imageHref, uid =
   }
   if (bgFilter) defs.push(bgFilter.def);
   if (subjectFilter) defs.push(subjectFilter.def);
+  if (innerGlowFilter) defs.push(innerGlowFilter.def);
 
   const parts = [];
   parts.push(
@@ -268,6 +328,15 @@ export function buildCompositionSvg({ spec: specInput, subject, imageHref, uid =
         `</g>`,
     );
     parts.push('</g>');
+  }
+
+  // 内发光（PS 式：颜色 / 不透明度 / 大小 / 阻塞）
+  if (innerGlowFilter) {
+    parts.push(
+      `<g opacity="${spec.innerGlow.opacity.toFixed(3)}">` +
+        `<path d="${shape.d}" fill="#000000" filter="url(#${innerGlowFilter.id})"/>` +
+        `</g>`,
+    );
   }
 
   // 内描边（叠在主体之上，保证 cover 模式下仍然可见）

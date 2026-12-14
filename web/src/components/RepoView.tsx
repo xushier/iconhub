@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Bootstrap, RepoFile, RepoFilesResponse, RepoInfo } from '../types';
 import { api } from '../api';
 import {
@@ -15,12 +15,48 @@ import { formatBytes } from '../design';
 type CategoryFilter = 'all' | 'border-radius' | 'circle' | 'svg';
 const ALL_FOLDERS = '__all__';
 const UNGROUPED = '未分组';
+const PAGE_SIZE = 48;
 const CATEGORY_LABEL: Record<string, string> = {
   'border-radius': '圆角矩形',
   circle: '圆形',
   svg: '矢量',
   all: '全部',
 };
+
+/** 缩略图进入视口附近才真正加载，避免一次拉取上百张图 */
+function LazyThumb({ src, alt }: { src: string; alt: string }) {
+  const ref = useRef<HTMLImageElement>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || visible) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '240px' },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [visible]);
+  return (
+    <img
+      ref={ref}
+      className={visible ? '' : 'is-pending'}
+      src={visible ? src : undefined}
+      alt={alt}
+      loading="lazy"
+      draggable={false}
+    />
+  );
+}
 
 export default function RepoView({
   repo,
@@ -36,6 +72,7 @@ export default function RepoView({
   const [category, setCategory] = useState<CategoryFilter>('all');
   const [folder, setFolder] = useState<string>(ALL_FOLDERS);
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
   const [data, setData] = useState<RepoFilesResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [working, setWorking] = useState('');
@@ -82,6 +119,20 @@ export default function RepoView({
       return file.base.toLowerCase().includes(q);
     });
   }, [data, folder, search]);
+
+  const totalPages = Math.max(1, Math.ceil(files.length / PAGE_SIZE));
+  const pageFiles = useMemo(
+    () => files.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
+    [files, page],
+  );
+
+  useEffect(() => {
+    setPage(1);
+  }, [category, folder, search]);
+
+  useEffect(() => {
+    setPage((current) => Math.min(current, totalPages));
+  }, [totalPages]);
 
   const counts = data?.counts || repo?.index?.counts || {};
   const total =
@@ -293,10 +344,10 @@ export default function RepoView({
         </div>
       ) : (
         <div className="repo-grid">
-          {files.map((file) => (
+          {pageFiles.map((file) => (
             <article key={file.rel} className="repo-card">
               <div className="repo-thumb">
-                <img src={file.thumbUrl} alt={file.base} loading="lazy" draggable={false} />
+                <LazyThumb src={file.thumbUrl} alt={file.base} />
                 <span className="badge badge-kind is-repo">{file.ext.toUpperCase()}</span>
                 <span className="badge badge-cat">{CATEGORY_LABEL[file.cat] || file.cat}</span>
                 <div className="asset-actions">
@@ -345,6 +396,26 @@ export default function RepoView({
           ))}
         </div>
       )}
+
+      {files.length > 0 ? (
+        <div className="repo-pager">
+          <span>
+            共 {files.length} 个 · 第 {page} / {totalPages} 页
+          </span>
+          <div className="repo-pager-actions">
+            <Button size="sm" disabled={page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))}>
+              上一页
+            </Button>
+            <Button
+              size="sm"
+              disabled={page >= totalPages}
+              onClick={() => setPage((value) => Math.min(totalPages, value + 1))}
+            >
+              下一页
+            </Button>
+          </div>
+        </div>
+      ) : null}
 
       <Modal
         open={!!renaming}

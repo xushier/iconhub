@@ -126,6 +126,15 @@ function brandOf(asset: Asset) {
   return pickBrand(asset.colors);
 }
 
+function invertHex(hex: string) {
+  const { r, g, b } = hexToRgb(hex);
+  return rgbToHex(255 - r, 255 - g, 255 - b);
+}
+
+function withSubjectReset(spec: Spec) {
+  return { ...spec.subject, tint: 'original' as const, shadow: { ...spec.subject.shadow, enabled: false } };
+}
+
 export const PRESETS: Preset[] = [
   {
     key: 'auto',
@@ -142,9 +151,9 @@ export const PRESETS: Preset[] = [
           width: 8,
           opacity: contrast(bg, '#ffffff') > 3 ? 0.14 : 0.22,
         },
-        shadow: { ...spec.shadow, enabled: true, color: '#0b1220', blur: 26, y: 12, opacity: 0.18 },
+        shadow: { ...spec.shadow, enabled: true, color: '#0b1220', size: 26, distance: 12, angle: 90, spread: 0, opacity: 0.18 },
         glow: { ...spec.glow, enabled: false },
-        subject: { ...spec.subject, shadow: { ...spec.subject.shadow, enabled: false } },
+        subject: withSubjectReset(spec),
       });
     },
     preview: (spec, asset) => ({ bg: brandOf(asset), fg: bestOn(brandOf(asset)) }),
@@ -157,9 +166,9 @@ export const PRESETS: Preset[] = [
       withBase(spec, {
         bg: { ...spec.bg, type: 'solid', color: '#ffffff' },
         outline: { ...spec.outline, enabled: false },
-        shadow: { ...spec.shadow, enabled: true, color: '#0b1220', blur: 24, y: 10, opacity: 0.12 },
+        shadow: { ...spec.shadow, enabled: true, color: '#0b1220', size: 24, distance: 10, angle: 90, spread: 0, opacity: 0.12 },
         glow: { ...spec.glow, enabled: false },
-        subject: { ...spec.subject, shadow: { ...spec.subject.shadow, enabled: false } },
+        subject: withSubjectReset(spec),
       }),
     preview: () => ({ bg: '#ffffff', fg: '#0b1220' }),
   },
@@ -171,9 +180,9 @@ export const PRESETS: Preset[] = [
       withBase(spec, {
         bg: { ...spec.bg, type: 'solid', color: '#12151c' },
         outline: { enabled: true, color: '#ffffff', width: 6, opacity: 0.14 },
-        shadow: { ...spec.shadow, enabled: true, color: '#000000', blur: 30, y: 14, opacity: 0.4 },
+        shadow: { ...spec.shadow, enabled: true, color: '#000000', size: 30, distance: 14, angle: 90, spread: 0, opacity: 0.4 },
         glow: { ...spec.glow, enabled: false },
-        subject: { ...spec.subject, shadow: { ...spec.subject.shadow, enabled: false } },
+        subject: withSubjectReset(spec),
       }),
     preview: () => ({ bg: '#12151c', fg: '#ffffff' }),
   },
@@ -186,9 +195,9 @@ export const PRESETS: Preset[] = [
       return withBase(spec, {
         bg: { ...spec.bg, type: 'solid', color: bg },
         outline: outlineFor(bg, 0.16),
-        shadow: { ...spec.shadow, enabled: true, color: '#0b1220', blur: 26, y: 12, opacity: 0.2 },
+        shadow: { ...spec.shadow, enabled: true, color: '#0b1220', size: 26, distance: 12, angle: 90, spread: 0, opacity: 0.2 },
         glow: { ...spec.glow, enabled: false },
-        subject: { ...spec.subject, shadow: { ...spec.subject.shadow, enabled: false } },
+        subject: withSubjectReset(spec),
       });
     },
     preview: (spec, asset) => ({ bg: brandOf(asset), fg: '#ffffff' }),
@@ -208,9 +217,9 @@ export const PRESETS: Preset[] = [
           angle: 140,
         },
         outline: outlineFor(brand, 0.14),
-        shadow: { ...spec.shadow, enabled: true, color: '#0b1220', blur: 28, y: 12, opacity: 0.22 },
+        shadow: { ...spec.shadow, enabled: true, color: '#0b1220', size: 28, distance: 12, angle: 90, spread: 0, opacity: 0.22 },
         glow: { ...spec.glow, enabled: false },
-        subject: { ...spec.subject, shadow: { ...spec.subject.shadow, enabled: false } },
+        subject: withSubjectReset(spec),
       });
     },
     preview: (spec, asset) => ({ bg: brandOf(asset), fg: '#ffffff' }),
@@ -227,7 +236,7 @@ export const PRESETS: Preset[] = [
         outline: { enabled: true, color: border, width: 12, opacity: 0.95 },
         shadow: { ...spec.shadow, enabled: false },
         glow: { ...spec.glow, enabled: false },
-        subject: { ...spec.subject, shadow: { ...spec.subject.shadow, enabled: false } },
+        subject: withSubjectReset(spec),
       });
     },
     preview: (spec, asset) => ({ bg: '#ffffff', fg: brandOf(asset) }),
@@ -242,32 +251,38 @@ export const PRESETS: Preset[] = [
       return withBase(spec, {
         bg: { ...spec.bg, type: 'solid', color: bg },
         outline: { enabled: true, color: mix(brand, '#000000', 0.1), width: 8, opacity: 0.28 },
-        shadow: { ...spec.shadow, enabled: true, color: brand, blur: 30, y: 14, opacity: 0.12 },
+        shadow: { ...spec.shadow, enabled: true, color: brand, size: 30, distance: 14, angle: 90, spread: 0, opacity: 0.12 },
         glow: { ...spec.glow, enabled: false },
-        subject: { ...spec.subject, shadow: { ...spec.subject.shadow, enabled: false } },
+        subject: withSubjectReset(spec),
       });
     },
     preview: (spec, asset) => ({ bg: mix(brandOf(asset), '#ffffff', 0.86), fg: brandOf(asset) }),
   },
   {
-    key: 'swap',
+    key: 'invert',
     label: '反色',
-    hint: '背景与主体颜色互换',
-    apply: (spec, asset) => {
-      const brand = brandOf(asset);
-      const subjectColor = spec.subject.tint === 'tint' ? spec.subject.tintColor : brand;
-      const bgColor = spec.bg.type === 'none' ? '#ffffff' : spec.bg.color;
+    hint: '主体颜色反相、背景明暗翻转；再次点击恢复原样',
+    apply: (spec) => {
+      const inverted = spec.subject.tint === 'invert';
+      const bg = { ...spec.bg };
+      if (bg.type === 'solid') bg.color = invertHex(bg.color);
+      if (bg.type === 'gradient') {
+        bg.color = invertHex(bg.color);
+        bg.color2 = invertHex(bg.color2);
+      }
       return withBase(spec, {
-        bg: { ...spec.bg, type: 'solid', color: subjectColor },
-        outline: { ...spec.outline, enabled: false },
+        bg,
         subject: {
           ...spec.subject,
-          tint: 'tint',
-          tintColor: bgColor,
+          tint: inverted ? 'original' : 'invert',
+          shadow: { ...spec.subject.shadow, enabled: inverted ? spec.subject.shadow.enabled : false },
         },
       });
     },
-    preview: (spec, asset) => ({ bg: brandOf(asset), fg: '#ffffff' }),
+    preview: (spec) => ({
+      bg: spec.bg.type === 'solid' ? spec.bg.color : '#161b26',
+      fg: spec.bg.type === 'solid' ? invertHex(spec.bg.color) : '#ffffff',
+    }),
   },
 ];
 
