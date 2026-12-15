@@ -53,6 +53,8 @@ export interface Spec {
     color2: string;
     angle: number;
     opacity: number;
+    /** 背景轮廓与内发光绘制在主体之上 */
+    effectsOnTop: boolean;
   };
   subject: EffectSpec & {
     x: number;

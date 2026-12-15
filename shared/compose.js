@@ -41,6 +41,8 @@ export function DEFAULT_SPEC() {
       color2: '#dfe6f2',
       angle: 135,
       opacity: 1,
+      // 轮廓与内发光是否绘制在主体之上（主体铺满背景时仍可见）
+      effectsOnTop: false,
       outline: { enabled: false, color: '#0b1220', width: 10, opacity: 0.1, position: 'inner' },
       innerGlow: { enabled: false, color: '#ffffff', opacity: 0.6, size: 32, choke: 0 },
       glow: { enabled: false, color: '#ffffff', blur: 24, opacity: 0.5 },
@@ -152,6 +154,7 @@ export function normalizeSpec(input) {
       color2: parseColor(bgRaw.color2, base.bg.color2).hex,
       angle: clamp(bgRaw.angle, 0, 360, 135),
       opacity: clamp(bgRaw.opacity, 0, 1, 1),
+      effectsOnTop: !!bgRaw.effectsOnTop,
     },
     subject: {
       ...normalizeEffects(subject, base.subject),
@@ -470,18 +473,21 @@ export function buildCompositionSvg({ spec: specInput, subject, imageHref, uid =
   const outline = spec.bg.outline;
   const painted = spec.bg.type !== 'none' && spec.bg.opacity > 0;
   const outlineMarkup = bgOutlineMarkup(shape.d, outline);
+  // 镂空模式没有主体图层，边缘效果保持在背景内，避免盖住挖出的洞
+  const edgeOnTop = spec.bg.effectsOnTop && !knockout;
 
   const bgLayer = [];
+  const edgeLayer = edgeOnTop ? [] : bgLayer;
   if (painted) {
     const fill = spec.bg.type === 'gradient' ? `url(#${gradId})` : spec.bg.color;
     bgLayer.push(`<g opacity="${spec.bg.opacity.toFixed(3)}"><path d="${shape.d}" fill="${fill}"/></g>`);
   }
   if (outlineMarkup && outline.position === 'inner') {
-    bgLayer.push(`<g clip-path="url(#${clipId})">${outlineMarkup}</g>`);
+    edgeLayer.push(`<g clip-path="url(#${clipId})">${outlineMarkup}</g>`);
   } else if (outlineMarkup && outline.position === 'outer') {
-    bgLayer.unshift(outlineMarkup);
+    edgeLayer.unshift(outlineMarkup);
   } else if (outlineMarkup) {
-    bgLayer.push(outlineMarkup);
+    edgeLayer.push(outlineMarkup);
   }
 
   const parts = [];
@@ -495,7 +501,8 @@ export function buildCompositionSvg({ spec: specInput, subject, imageHref, uid =
     const glowMarkup = bgInner
       ? `<g><path d="${shape.d}" fill="#000000" filter="url(#${bgInner.id})"/></g>`
       : '';
-    const combined = core + glowMarkup;
+    if (glowMarkup && edgeOnTop) edgeLayer.push(glowMarkup);
+    const combined = core + (glowMarkup && !edgeOnTop ? glowMarkup : '');
     parts.push(knockout && imageHref ? `<g filter="url(#${knockoutId})">${combined}</g>` : combined);
   }
 
@@ -511,6 +518,9 @@ export function buildCompositionSvg({ spec: specInput, subject, imageHref, uid =
         `</g></g></g>`,
     );
   }
+
+  // 边缘效果置顶：在主体之后绘制背景轮廓与内发光
+  if (edgeOnTop && edgeLayer.length) parts.push(edgeLayer.join(''));
 
   parts.push('</svg>');
   return parts.join('');

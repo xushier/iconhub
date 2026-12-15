@@ -1097,6 +1097,21 @@ export default function Editor({
                     <p className="field-hint">透明背景适合主体自身形状明确的图标，PNG 会保留透明区域。</p>
                   )}
                 </Section>
+                <Section
+                  title="效果层级"
+                  icon="layers"
+                  defaultOpen={false}
+                  actions={
+                    <Switch
+                      checked={current.spec.bg.effectsOnTop}
+                      onChange={(effectsOnTop) => patchBg({ effectsOnTop })}
+                    />
+                  }
+                >
+                  <p className="field-hint">
+                    默认主体在上层。开启后背景的轮廓与内发光改画在主体之上，主体铺满背景时边缘效果也不会被遮住。
+                  </p>
+                </Section>
                 <EffectFields value={current.spec.bg} onChange={patchBgFx} />
               </>
             ) : (
