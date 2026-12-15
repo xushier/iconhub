@@ -1,23 +1,87 @@
+import type { ReactNode } from 'react';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
-import type { Asset, DuplicatesResponse, RepoMatch } from '../types';
-import { Button, Icon, IconButton, Spinner, toast } from '../ui';
+import type { Asset, DuplicatesResponse } from '../types';
+import { Button, ConfirmDialog, Icon, IconButton, Modal, Spinner, toast } from '../ui';
 
-function AssetMini({ asset, onOpen, onDelete }: { asset: Asset; onOpen: () => void; onDelete: () => void }) {
+type PreviewRepo = { rel: string; name: string; thumbUrl: string };
+
+type PreviewState = { asset?: Asset; repo?: PreviewRepo };
+
+type ConfirmState = {
+  title: string;
+  message: ReactNode;
+  confirmLabel: string;
+  action: () => Promise<void>;
+};
+
+function AssetTile({
+  asset,
+  badge,
+  onPreview,
+  onOpen,
+  onDelete,
+}: {
+  asset: Asset;
+  badge?: string;
+  onPreview: () => void;
+  onOpen: () => void;
+  onDelete: () => void;
+}) {
   return (
-    <div className="dup-asset">
-      <button type="button" className="dup-thumb" onClick={onOpen} title="打开编辑器">
+    <div className="dup-tile">
+      <button type="button" className="dup-tile-thumb" onClick={onPreview} title="点击预览大图">
         <img src={asset.previewUrl} alt={asset.name} loading="lazy" />
+        {badge ? <span className="dup-tile-badge">{badge}</span> : null}
       </button>
-      <div className="dup-info">
-        <b>{asset.name}</b>
+      <div className="dup-tile-meta">
+        <b title={asset.name}>{asset.name}</b>
         <span>
-          {asset.ext.toUpperCase()} · {asset.width}×{asset.height} · {new Date(asset.createdAt).toLocaleDateString('zh-CN')}
+          {asset.ext.toUpperCase()} · {asset.width}×{asset.height} ·{' '}
+          {new Date(asset.createdAt).toLocaleDateString('zh-CN')}
         </span>
       </div>
-      <div className="dup-actions">
+      <div className="dup-tile-actions">
+        <IconButton icon="eye" label="预览" onClick={onPreview} />
         <IconButton icon="palette" label="打开编辑器" onClick={onOpen} />
         <IconButton icon="trash" label="删除素材" onClick={onDelete} />
+      </div>
+    </div>
+  );
+}
+
+function RepoTile({
+  repo,
+  badge,
+  onPreview,
+  onDelete,
+}: {
+  repo: PreviewRepo;
+  badge: string;
+  onPreview: () => void;
+  onDelete: () => void;
+}) {
+  return (
+    <div className="dup-tile is-repo">
+      <button type="button" className="dup-tile-thumb" onClick={onPreview} title="点击预览大图">
+        <img src={repo.thumbUrl} alt={repo.name} loading="lazy" />
+        <span className="dup-tile-badge is-repo">{badge}</span>
+      </button>
+      <div className="dup-tile-meta">
+        <b title={repo.name}>{repo.name}</b>
+        <span title={repo.rel}>{repo.rel}</span>
+      </div>
+      <div className="dup-tile-actions">
+        <IconButton icon="eye" label="预览" onClick={onPreview} />
+        <a
+          className="icon-btn"
+          title="下载项目文件"
+          href={`/api/repo/file?rel=${encodeURIComponent(repo.rel)}&download=1`}
+          download
+        >
+          <Icon name="download" size={17} />
+        </a>
+        <IconButton icon="trash" label="删除项目文件" onClick={onDelete} />
       </div>
     </div>
   );
@@ -26,15 +90,19 @@ function AssetMini({ asset, onOpen, onDelete }: { asset: Asset; onOpen: () => vo
 export default function DuplicatesView({
   onOpen,
   onDelete,
+  onDeleteRepo,
   onOpenSettings,
 }: {
   onOpen: (id: string) => void;
   onDelete: (id: string) => Promise<void>;
+  onDeleteRepo: (rel: string) => Promise<void>;
   onOpenSettings: () => void;
 }) {
   const [data, setData] = useState<DuplicatesResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [working, setWorking] = useState('');
+  const [working, setWorking] = useState(false);
+  const [preview, setPreview] = useState<PreviewState | null>(null);
+  const [confirm, setConfirm] = useState<ConfirmState | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -51,20 +119,68 @@ export default function DuplicatesView({
     void load();
   }, [load]);
 
-  async function remove(asset: Asset) {
-    setWorking(asset.id);
+  function requestDeleteAsset(asset: Asset, label = '删除素材') {
+    setConfirm({
+      title: label,
+      message: (
+        <>
+          确定删除素材「<b>{asset.name}</b>」吗？素材原件与派生文件都会被删除，项目文件与已发布图标不受影响。
+        </>
+      ),
+      confirmLabel: '删除素材',
+      action: async () => {
+        await onDelete(asset.id);
+        toast(`已删除「${asset.name}」`, 'success');
+        await load();
+      },
+    });
+  }
+
+  function requestDeleteAssets(assets: Asset[]) {
+    setConfirm({
+      title: '批量删除多余副本',
+      message: (
+        <>
+          确定删除这 <b>{assets.length}</b> 个副本，只保留第一份吗？删除后不可恢复。
+        </>
+      ),
+      confirmLabel: `删除 ${assets.length} 个`,
+      action: async () => {
+        for (const asset of assets) await onDelete(asset.id);
+        toast(`已删除 ${assets.length} 个副本`, 'success');
+        await load();
+      },
+    });
+  }
+
+  function requestDeleteRepo(repo: PreviewRepo) {
+    setConfirm({
+      title: '删除项目文件',
+      message: (
+        <>
+          确定删除项目中的「<b>{repo.rel}</b>」吗？文件会从本地仓库移除，推送后远程也会同步删除。
+        </>
+      ),
+      confirmLabel: '删除项目文件',
+      action: async () => {
+        await onDeleteRepo(repo.rel);
+        toast('项目文件已删除', 'success');
+        await load();
+      },
+    });
+  }
+
+  async function runConfirm() {
+    if (!confirm) return;
+    setWorking(true);
     try {
-      await onDelete(asset.id);
-      await load();
+      await confirm.action();
+      setConfirm(null);
     } catch (err) {
       toast((err as Error).message, 'error');
     } finally {
-      setWorking('');
+      setWorking(false);
     }
-  }
-
-  async function removeRepoMatch(match: RepoMatch) {
-    await remove(match.asset);
   }
 
   const exactCount = data?.exact.length || 0;
@@ -109,26 +225,94 @@ export default function DuplicatesView({
         </div>
       ) : null}
 
+      {data && repoCount > 0 ? (
+        <section className="dup-section">
+          <div className="section-title">
+            <h2>素材库 ↔ 项目文件</h2>
+            <span>左侧是素材库文件，右侧是项目中已存在的同名或疑似同图文件</span>
+          </div>
+          <div className="dup-compare-list">
+            {data.repo.map((match) => {
+              const repo: PreviewRepo = {
+                rel: match.repo.rel,
+                name: match.repo.name,
+                thumbUrl: match.repo.thumbUrl,
+              };
+              return (
+                <div key={`${match.asset.id}-${match.repo.rel}`} className="dup-compare">
+                  <AssetTile
+                    asset={match.asset}
+                    badge="素材库"
+                    onPreview={() => setPreview({ asset: match.asset, repo })}
+                    onOpen={() => onOpen(match.asset.id)}
+                    onDelete={() => requestDeleteAsset(match.asset)}
+                  />
+                  <div className="dup-link">
+                    <span className={`dup-link-chip ${match.type === 'exact' ? 'is-exact' : ''}`}>
+                      {match.type === 'exact' ? '完全一致' : `相似 ${match.distance}`}
+                    </span>
+                    <Icon name="copy" size={16} />
+                  </div>
+                  <RepoTile
+                    repo={repo}
+                    badge="项目"
+                    onPreview={() => setPreview({ asset: match.asset, repo })}
+                    onDelete={() => requestDeleteRepo(repo)}
+                  />
+                  <div className="dup-compare-actions">
+                    <Button
+                      size="sm"
+                      icon="eye"
+                      onClick={() => setPreview({ asset: match.asset, repo })}
+                    >
+                      对比预览
+                    </Button>
+                    <Button size="sm" icon="palette" onClick={() => onOpen(match.asset.id)}>
+                      编辑素材
+                    </Button>
+                    <Button size="sm" variant="danger" icon="trash" onClick={() => requestDeleteAsset(match.asset)}>
+                      删除素材
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
+
       {data && exactCount > 0 ? (
         <section className="dup-section">
           <div className="section-title">
             <h2>完全重复</h2>
-            <span>文件内容或矢量结构完全一致</span>
+            <span>文件内容或矢量结构完全一致，通常保留一份即可</span>
           </div>
           {data.exact.map((group) => (
             <div key={group.key} className="dup-group">
               <div className="dup-group-head">
                 <b>{group.items.length} 个副本</b>
-                <span>保留一个即可，其余可以删除</span>
+                <span>第一份建议保留，其余可删除</span>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  icon="trash"
+                  onClick={() => requestDeleteAssets(group.items.slice(1))}
+                >
+                  删除多余 {group.items.length - 1} 个
+                </Button>
               </div>
-              {group.items.map((asset) => (
-                <AssetMini
-                  key={asset.id}
-                  asset={asset}
-                  onOpen={() => onOpen(asset.id)}
-                  onDelete={() => void remove(asset)}
-                />
-              ))}
+              <div className="dup-tile-grid">
+                {group.items.map((asset, index) => (
+                  <AssetTile
+                    key={asset.id}
+                    asset={asset}
+                    badge={index === 0 ? '保留' : `副本 ${index}`}
+                    onPreview={() => setPreview({ asset })}
+                    onOpen={() => onOpen(asset.id)}
+                    onDelete={() => requestDeleteAsset(asset)}
+                  />
+                ))}
+              </div>
             </div>
           ))}
         </section>
@@ -140,17 +324,37 @@ export default function DuplicatesView({
             <h2>视觉相似</h2>
             <span>感知哈希接近，可能是同一图标的不同导出</span>
           </div>
-          <div className="similar-list">
+          <div className="dup-compare-list">
             {data.similar.map((group) => {
               const [a, b] = group.items;
               return (
-                <div key={group.key} className="similar-row">
-                  <AssetMini asset={a} onOpen={() => onOpen(a.id)} onDelete={() => void remove(a)} />
-                  <div className="similar-bridge">
-                    <Icon name="copy" size={15} />
-                    <span>距离 {group.distance}</span>
+                <div key={group.key} className="dup-compare is-similar">
+                  <AssetTile
+                    asset={a}
+                    badge="素材 A"
+                    onPreview={() => setPreview({ asset: a })}
+                    onOpen={() => onOpen(a.id)}
+                    onDelete={() => requestDeleteAsset(a)}
+                  />
+                  <div className="dup-link">
+                    <span className="dup-link-chip">距离 {group.distance}</span>
+                    <Icon name="copy" size={16} />
                   </div>
-                  <AssetMini asset={b} onOpen={() => onOpen(b.id)} onDelete={() => void remove(b)} />
+                  <AssetTile
+                    asset={b}
+                    badge="素材 B"
+                    onPreview={() => setPreview({ asset: b })}
+                    onOpen={() => onOpen(b.id)}
+                    onDelete={() => requestDeleteAsset(b)}
+                  />
+                  <div className="dup-compare-actions">
+                    <Button size="sm" icon="eye" onClick={() => setPreview({ asset: a })}>
+                      预览 A
+                    </Button>
+                    <Button size="sm" icon="eye" onClick={() => setPreview({ asset: b })}>
+                      预览 B
+                    </Button>
+                  </div>
                 </div>
               );
             })}
@@ -158,49 +362,63 @@ export default function DuplicatesView({
         </section>
       ) : null}
 
-      {data && repoCount > 0 ? (
-        <section className="dup-section">
-          <div className="section-title">
-            <h2>与项目文件重复</h2>
-            <span>素材库中的图标已经在项目里存在</span>
-          </div>
-          <div className="repo-dup-list">
-            {data.repo.map((match) => (
-              <div key={`${match.asset.id}-${match.repo.rel}`} className="repo-dup-row">
-                <div className="repo-dup-asset">
-                  <img src={match.asset.previewUrl} alt={match.asset.name} />
-                  <div>
-                    <b>{match.asset.name}</b>
-                    <span>素材库</span>
-                  </div>
-                </div>
-                <div className="similar-bridge">
-                  <Icon name="copy" size={15} />
-                  <span>{match.type === 'exact' ? '完全一致' : `相似 ${match.distance}`}</span>
-                </div>
-                <div className="repo-dup-asset">
-                  <img src={match.repo.thumbUrl} alt={match.repo.name} />
-                  <div>
-                    <b>{match.repo.name}</b>
-                    <span>{match.repo.rel}</span>
-                  </div>
-                </div>
-                <div className="repo-dup-actions">
-                  <Button size="sm" icon="palette" onClick={() => onOpen(match.asset.id)}>
-                    编辑
-                  </Button>
-                  <IconButton
-                    icon="trash"
-                    label="删除素材"
-                    disabled={working === match.asset.id}
-                    onClick={() => void removeRepoMatch(match)}
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      ) : null}
+      <Modal
+        open={!!preview}
+        title={preview?.repo ? '素材库与项目文件对比' : '素材预览'}
+        subtitle={
+          preview?.repo ? `${preview.asset?.name || ''} ↔ ${preview.repo.rel}` : preview?.asset?.name
+        }
+        width={preview?.repo ? 880 : 620}
+        onClose={() => setPreview(null)}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setPreview(null)}>
+              关闭
+            </Button>
+            {preview?.asset ? (
+              <Button icon="palette" onClick={() => onOpen(preview.asset!.id)}>
+                去编辑
+              </Button>
+            ) : null}
+          </>
+        }
+      >
+        <div className={`dup-preview ${preview?.repo ? 'is-pair' : ''}`}>
+          {preview?.asset ? (
+            <figure>
+              <img src={preview.asset.previewUrl} alt={preview.asset.name} />
+              <figcaption>
+                <span className="dup-preview-tag">素材库</span>
+                <b>{preview.asset.name}</b>
+                <em>
+                  {preview.asset.width}×{preview.asset.height} · {preview.asset.ext.toUpperCase()}
+                </em>
+              </figcaption>
+            </figure>
+          ) : null}
+          {preview?.repo ? (
+            <figure>
+              <img src={preview.repo.thumbUrl} alt={preview.repo.name} />
+              <figcaption>
+                <span className="dup-preview-tag is-repo">项目文件</span>
+                <b>{preview.repo.name}</b>
+                <em>{preview.repo.rel}</em>
+              </figcaption>
+            </figure>
+          ) : null}
+        </div>
+      </Modal>
+
+      <ConfirmDialog
+        open={!!confirm}
+        title={confirm?.title || '确认删除'}
+        message={confirm?.message || ''}
+        confirmLabel={confirm?.confirmLabel || '删除'}
+        danger
+        loading={working}
+        onCancel={() => setConfirm(null)}
+        onConfirm={() => void runConfirm()}
+      />
     </div>
   );
 }

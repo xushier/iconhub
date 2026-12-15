@@ -159,13 +159,15 @@ export default function SettingsModal({
             </label>
           ) : null}
           <div className="repo-summary">
-            <div className={`repo-state ${repoInfo?.exists ? 'is-ok' : 'is-warn'}`}>
-              <Icon name={repoInfo?.exists ? 'check' : 'warning'} size={14} />
-              {repoInfo?.exists ? '项目文件夹有效' : '项目文件夹未配置'}
-              {repoInfo?.isGit ? ' · Git' : ''}
-              {repoInfo?.hasToken ? ' · 已配置 Token' : ''}
-              {repoInfo?.hasProxy ? ' · 已配置代理' : ''}
-            </div>
+            {repoInfo?.exists ? (
+              <div className="repo-state is-ok">
+                <Icon name="check" size={14} />
+                项目文件夹有效
+                {repoInfo?.isGit ? ' · Git' : ''}
+                {repoInfo?.hasToken ? ' · 已配置 Token' : ''}
+                {repoInfo?.hasProxy ? ' · 已配置代理' : ''}
+              </div>
+            ) : null}
             <div className="repo-counts">
               <span>圆角 {counts['border-radius'] || 0}</span>
               <span>圆形 {counts.circle || 0}</span>

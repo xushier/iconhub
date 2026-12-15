@@ -392,10 +392,11 @@ export function NumberField({
 }) {
   return (
     <label className="field number-field">
-      <span>{label}</span>
+      <span className="number-label">{label}</span>
       <span className="number-wrap">
         <input
           type="number"
+          inputMode="decimal"
           value={value}
           min={min}
           max={max}

@@ -1,11 +1,22 @@
 import type { DragEvent as ReactDragEvent } from 'react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, uploadFile } from '../api';
 import type { Asset, UrlCandidate } from '../types';
-import { Button, Icon, IconButton, Modal, Spinner, Tabs, toast } from '../ui';
+import {
+  Button,
+  Icon,
+  Modal,
+  SelectMenu,
+  Spinner,
+  Tabs,
+  toast,
+  useDebounced,
+} from '../ui';
 import { formatBytes } from '../design';
 
 type Tab = 'upload' | 'paste' | 'url';
+type FormatFilter = 'all' | 'svg' | 'png' | 'jpg' | 'webp' | 'gif';
+type SizeFilter = 'all' | 'xs' | 'md' | 'lg' | 'unknown';
 
 type QueueItem = {
   key: string;
@@ -19,14 +30,113 @@ type QueueItem = {
 const ACCEPT = ['.svg', '.png', '.jpg', '.jpeg', '.webp'];
 const ACCEPT_RE = /\.(svg|png|jpe?g|webp)$/i;
 
+const FORMAT_OPTIONS: Array<{ value: FormatFilter; label: string }> = [
+  { value: 'all', label: '全部格式' },
+  { value: 'svg', label: 'SVG' },
+  { value: 'png', label: 'PNG' },
+  { value: 'jpg', label: 'JPG' },
+  { value: 'webp', label: 'WEBP' },
+  { value: 'gif', label: 'GIF' },
+];
+
+const SIZE_OPTIONS: Array<{ value: SizeFilter; label: string }> = [
+  { value: 'all', label: '全部尺寸' },
+  { value: 'xs', label: '≤ 64 px' },
+  { value: 'md', label: '65–256 px' },
+  { value: 'lg', label: '> 256 px' },
+  { value: 'unknown', label: '未标注尺寸' },
+];
+
 function candidateKey(item: UrlCandidate, index: number) {
   return item.url || `inline:${index}`;
 }
 
-function thumbSrc(item: UrlCandidate) {
-  if (item.svg) return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(item.svg)}`;
-  if (item.url) return `/api/import/thumb?url=${encodeURIComponent(item.url)}`;
-  return '';
+function candidateFormat(item: UrlCandidate): FormatFilter {
+  const clean = String(item.url || '').split('?')[0].split('#')[0].toLowerCase();
+  const ext = /\.([a-z0-9]+)$/.exec(clean)?.[1] || '';
+  if (ext === 'jpeg') return 'jpg';
+  if (ext === 'svg') return 'svg';
+  if (ext === 'png' || ext === 'jpg' || ext === 'webp' || ext === 'gif') return ext;
+  return item.svg ? 'svg' : 'all';
+}
+
+function candidatePixels(item: UrlCandidate) {
+  return Math.max(item.width || 0, item.height || 0);
+}
+
+function sizeBucket(item: UrlCandidate): SizeFilter {
+  const px = candidatePixels(item);
+  if (!px) return 'unknown';
+  if (px <= 64) return 'xs';
+  if (px <= 256) return 'md';
+  return 'lg';
+}
+
+/** 内联 SVG 用于 <img> 预览时必须带 xmlns，否则不会渲染 */
+function svgDataUri(svg: string) {
+  const text = svg.trim();
+  const withNs = /xmlns\s*=/.test(text.slice(0, 400))
+    ? text
+    : text.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(withNs)}`;
+}
+
+function svgIntrinsic(text: string) {
+  const vb = /viewBox\s*=\s*["']\s*([-\d.eE]+)[\s,]+([-\d.eE]+)[\s,]+([-\d.eE]+)[\s,]+([-\d.eE]+)/i.exec(text);
+  if (vb) return { width: Math.abs(Number(vb[3])), height: Math.abs(Number(vb[4])) };
+  const w = /<svg\b[^>]*\swidth\s*=\s*["']([\d.]+)/i.exec(text);
+  const h = /<svg\b[^>]*\sheight\s*=\s*["']([\d.]+)/i.exec(text);
+  return { width: w ? Number(w[1]) : 0, height: h ? Number(h[1]) : 0 };
+}
+
+type FsEntry = {
+  isFile: boolean;
+  isDirectory: boolean;
+  name: string;
+  file: (cb: (file: File) => void, err?: (error: unknown) => void) => void;
+  createReader: () => {
+    readEntries: (cb: (entries: FsEntry[]) => void, err?: (error: unknown) => void) => void;
+  };
+};
+
+function readAllEntries(reader: FsEntry['createReader'] extends () => infer R ? R : never): Promise<FsEntry[]> {
+  return new Promise((resolve, reject) => {
+    const all: FsEntry[] = [];
+    const step = () =>
+      reader.readEntries((entries) => {
+        if (!entries.length) {
+          resolve(all);
+          return;
+        }
+        all.push(...entries);
+        step();
+      }, reject);
+    step();
+  });
+}
+
+/** 递归读取拖入的文件夹，返回其中的所有文件 */
+async function collectDroppedFiles(dataTransfer: DataTransfer): Promise<File[]> {
+  const items = Array.from(dataTransfer.items || []).filter((item) => item.kind === 'file');
+  const entries = items.map((item) => {
+    const entry = item.webkitGetAsEntry?.() || null;
+    return entry as unknown as FsEntry | null;
+  });
+  if (!entries.some(Boolean)) return Array.from(dataTransfer.files || []);
+  const out: File[] = [];
+  const walk = async (entry: FsEntry) => {
+    if (entry.isFile) {
+      const file = await new Promise<File>((resolve, reject) => entry.file(resolve, reject));
+      out.push(file);
+      return;
+    }
+    if (entry.isDirectory) {
+      const reader = entry.createReader();
+      for (const child of await readAllEntries(reader)) await walk(child);
+    }
+  };
+  for (const entry of entries) if (entry) await walk(entry);
+  return out;
 }
 
 function duplicateLabel(asset: Asset) {
@@ -50,19 +160,53 @@ export default function ImportModal({
   const [uploading, setUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const folderRef = useRef<HTMLInputElement | null>(null);
 
   const [svgText, setSvgText] = useState('');
   const [svgName, setSvgName] = useState('icon');
   const [pasting, setPasting] = useState(false);
   const [pasteResult, setPasteResult] = useState<Asset | null>(null);
+  const [pasteBroken, setPasteBroken] = useState(false);
 
   const [url, setUrl] = useState('');
   const [scanning, setScanning] = useState(false);
   const [scan, setScan] = useState<{ pageUrl: string; title: string; candidates: UrlCandidate[] } | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [format, setFormat] = useState<FormatFilter>('all');
+  const [size, setSize] = useState<SizeFilter>('all');
   const [downloading, setDownloading] = useState(false);
   const [failed, setFailed] = useState<Array<{ url: string; error: string }>>([]);
   const [results, setResults] = useState<Asset[]>([]);
+
+  const debouncedSvg = useDebounced(svgText, 260);
+  const svgValid = /<svg[\s>]/i.test(svgText.trim());
+  const pastePreview = useMemo(() => {
+    const text = debouncedSvg.trim();
+    if (!/<svg[\s>]/i.test(text)) return null;
+    return {
+      uri: svgDataUri(text),
+      ...svgIntrinsic(text),
+      bytes: new Blob([text]).size,
+    };
+  }, [debouncedSvg]);
+
+  const filteredCandidates = useMemo(() => {
+    if (!scan) return [] as Array<{ item: UrlCandidate; index: number }>;
+    return scan.candidates
+      .map((item, index) => ({ item, index }))
+      .filter(({ item }) => {
+        if (format !== 'all' && candidateFormat(item) !== format) return false;
+        if (size !== 'all' && sizeBucket(item) !== size) return false;
+        return true;
+      });
+  }, [scan, format, size]);
+
+  function thumbSrc(item: UrlCandidate) {
+    if (item.svg) return svgDataUri(item.svg);
+    if (!item.url) return '';
+    const ref = scan ? `&ref=${encodeURIComponent(scan.pageUrl)}` : '';
+    return `/api/import/thumb?url=${encodeURIComponent(item.url)}${ref}`;
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -70,9 +214,12 @@ export default function ImportModal({
     setSvgText('');
     setSvgName('icon');
     setPasteResult(null);
+    setPasteBroken(false);
     setUrl('');
     setScan(null);
     setSelected(new Set());
+    setFormat('all');
+    setSize('all');
     setFailed([]);
     setResults([]);
     setFailed([]);
@@ -110,10 +257,19 @@ export default function ImportModal({
     setUploading(false);
   }
 
-  function onDrop(event: ReactDragEvent) {
+  async function onDrop(event: ReactDragEvent) {
     event.preventDefault();
     setDragOver(false);
-    void startUpload([...event.dataTransfer.files]);
+    try {
+      const files = await collectDroppedFiles(event.dataTransfer);
+      if (!files.length) {
+        toast('没有读取到可导入的文件', 'error');
+        return;
+      }
+      await startUpload(files);
+    } catch (err) {
+      toast((err as Error).message || '读取拖入内容失败', 'error');
+    }
   }
 
   async function handlePasteSave() {
@@ -145,6 +301,8 @@ export default function ImportModal({
     setScan(null);
     setSelected(new Set());
     setFailed([]);
+    setFormat('all');
+    setSize('all');
     try {
       const data = await api.scanUrl(url.trim());
       setScan(data);
@@ -253,13 +411,48 @@ export default function ImportModal({
             <div className="dropzone-icon">
               <Icon name="upload" size={24} />
             </div>
-            <h3>拖拽文件到这里，或点击选择</h3>
-            <p>支持 SVG / PNG / JPG / WEBP，可一次选择多个文件</p>
+            <h3>拖拽文件或整个文件夹到这里</h3>
+            <p>支持 SVG / PNG / JPG / WEBP，可一次选择多个文件；文件夹会递归导入其中的图标</p>
+            <div className="dropzone-actions">
+              <Button
+                size="sm"
+                icon="image"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  inputRef.current?.click();
+                }}
+              >
+                选择文件
+              </Button>
+              <Button
+                size="sm"
+                icon="folder"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  folderRef.current?.click();
+                }}
+              >
+                选择文件夹
+              </Button>
+            </div>
             <input
               ref={inputRef}
               type="file"
               multiple
               accept={ACCEPT.join(',')}
+              hidden
+              onChange={(e) => {
+                if (e.target.files?.length) void startUpload([...e.target.files]);
+                e.target.value = '';
+              }}
+            />
+            <input
+              ref={(el) => {
+                folderRef.current = el;
+                if (el) el.webkitdirectory = true;
+              }}
+              type="file"
+              multiple
               hidden
               onChange={(e) => {
                 if (e.target.files?.length) void startUpload([...e.target.files]);
@@ -332,6 +525,7 @@ export default function ImportModal({
                 onChange={(e) => {
                   const value = e.target.value;
                   setSvgText(value);
+                  setPasteBroken(false);
                   if (svgName === 'icon') {
                     const title = value.match(/<title[^>]*>([^<]{2,40})<\/title>/i);
                     if (title) setSvgName(title[1].trim());
@@ -342,6 +536,23 @@ export default function ImportModal({
               />
             </label>
             <div className="paste-side">
+              <div className={`svg-live-preview ${pastePreview && !pasteBroken ? 'has-preview' : ''}`}>
+                {pastePreview && !pasteBroken ? (
+                  <img
+                    key={pastePreview.uri}
+                    src={pastePreview.uri}
+                    alt="SVG 预览"
+                    onError={() => setPasteBroken(true)}
+                  />
+                ) : (
+                  <span>{svgValid ? 'SVG 结构无法渲染，请检查标签是否闭合' : '粘贴 SVG 源码后在这里实时预览'}</span>
+                )}
+              </div>
+              <p className="field-hint">
+                {pastePreview
+                  ? `${pastePreview.width ? `${pastePreview.width}×${pastePreview.height} · ` : ''}${formatBytes(pastePreview.bytes)}`
+                  : '支持完整 <svg> 源码，自动补全命名空间'}
+              </p>
               <label className="stack-field">
                 <span>素材名称</span>
                 <input value={svgName} onChange={(e) => setSvgName(e.target.value)} spellCheck={false} />
@@ -402,60 +613,93 @@ export default function ImportModal({
                     type="button"
                     className="text-link"
                     onClick={() =>
-                      setSelected(new Set(scan.candidates.map((item, index) => candidateKey(item, index))))
+                      setSelected(new Set(filteredCandidates.map(({ item, index }) => candidateKey(item, index))))
                     }
                   >
-                    全选
+                    全选当前筛选
                   </button>
                   <button type="button" className="text-link" onClick={() => setSelected(new Set())}>
                     清空
                   </button>
                 </div>
               </div>
-              <div className="url-grid">
-                {scan.candidates.map((item, index) => {
-                  const key = candidateKey(item, index);
-                  const checked = selected.has(key);
-                  return (
-                    <button
-                      type="button"
-                      key={key}
-                      className={`url-card ${checked ? 'is-selected' : ''}`}
-                      onClick={() =>
-                        setSelected((prev) => {
-                          const next = new Set(prev);
-                          if (next.has(key)) next.delete(key);
-                          else next.add(key);
-                          return next;
-                        })
-                      }
-                    >
-                      <div className="url-thumb">
-                        {thumbSrc(item) ? (
-                          <img
-                            src={thumbSrc(item)}
-                            alt={item.name}
-                            loading="lazy"
-                            onError={(e) => {
-                              e.currentTarget.style.opacity = '0.15';
-                            }}
-                          />
-                        ) : (
-                          <Icon name="image" size={20} />
-                        )}
-                        <span className="url-check">{checked ? <Icon name="check" size={12} /> : null}</span>
-                      </div>
-                      <div className="url-info">
-                        <b title={item.name}>{item.name || '未命名'}</b>
-                        <span>
-                          {item.kind.toUpperCase()} · {item.origin}
-                          {item.width && item.height ? ` · ${item.width}×${item.height}` : ''}
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })}
+              <div className="scan-filters">
+                <SelectMenu
+                  icon="image"
+                  title="按格式筛选"
+                  value={format}
+                  options={FORMAT_OPTIONS.map((option) => ({
+                    ...option,
+                    count: scan.candidates.filter((item) => option.value === 'all' || candidateFormat(item) === option.value)
+                      .length,
+                  }))}
+                  onChange={(next) => setFormat(next)}
+                />
+                <SelectMenu
+                  icon="grid"
+                  title="按尺寸筛选"
+                  value={size}
+                  options={SIZE_OPTIONS.map((option) => ({
+                    ...option,
+                    count: scan.candidates.filter((item) => option.value === 'all' || sizeBucket(item) === option.value).length,
+                  }))}
+                  onChange={(next) => setSize(next)}
+                />
+                <span className="scan-filter-count">
+                  显示 {filteredCandidates.length} / {scan.candidates.length} 个资源 · 尺寸来自页面声明或文件名
+                </span>
               </div>
+              {filteredCandidates.length === 0 ? (
+                <div className="empty-state is-compact">
+                  <p>当前筛选下没有资源，换个格式或尺寸试试。</p>
+                </div>
+              ) : (
+                <div className="url-grid">
+                  {filteredCandidates.map(({ item, index }) => {
+                    const key = candidateKey(item, index);
+                    const checked = selected.has(key);
+                    const ext = candidateFormat(item);
+                    return (
+                      <button
+                        type="button"
+                        key={key}
+                        className={`url-card ${checked ? 'is-selected' : ''}`}
+                        onClick={() =>
+                          setSelected((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(key)) next.delete(key);
+                            else next.add(key);
+                            return next;
+                          })
+                        }
+                      >
+                        <div className="url-thumb">
+                          {thumbSrc(item) ? (
+                            <img
+                              src={thumbSrc(item)}
+                              alt={item.name}
+                              loading="lazy"
+                              onError={(e) => {
+                                e.currentTarget.style.opacity = '0.12';
+                              }}
+                            />
+                          ) : (
+                            <Icon name="image" size={20} />
+                          )}
+                          <span className="url-check">{checked ? <Icon name="check" size={12} /> : null}</span>
+                        </div>
+                        <div className="url-info">
+                          <b title={item.name}>{item.name || '未命名'}</b>
+                          <span>
+                            {(ext === 'all' ? item.kind : ext).toUpperCase()} · {item.origin}
+                            {item.width && item.height ? ` · ${item.width}×${item.height}` : ''}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </>
           ) : null}
 

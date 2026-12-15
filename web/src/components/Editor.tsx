@@ -196,14 +196,7 @@ function GlowFields({
         }
       />
       {pos === 'inner' ? (
-        <NumberField
-          label="阻塞"
-          value={Math.round(inner.choke * 100)}
-          min={0}
-          max={100}
-          suffix="%"
-          onChange={(choke) => onChange({ innerGlow: { choke: choke / 100 } })}
-        />
+        <p className="field-hint">内部发光从边缘向内渐隐；外部发光沿轮廓向外扩散。</p>
       ) : null}
     </Section>
   );

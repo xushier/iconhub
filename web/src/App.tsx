@@ -352,6 +352,10 @@ export default function App() {
               setAssets((prev) => prev.filter((a) => a.id !== id));
               toast('已删除素材', 'success');
             }}
+            onDeleteRepo={async (rel) => {
+              await api.deleteRepo(rel);
+              await refresh();
+            }}
             onOpenSettings={() => setSettingsOpen(true)}
           />
         ) : null}

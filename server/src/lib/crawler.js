@@ -14,6 +14,16 @@ function guessKind(url) {
   return 'unknown';
 }
 
+/** 推断图标尺寸：优先使用页面里声明的宽高，其次从文件名中提取 512x512 之类的尺寸 */
+function guessSize(url, hint = {}) {
+  if (Number(hint.width) > 0 && Number(hint.height) > 0) {
+    return { width: Number(hint.width), height: Number(hint.height) };
+  }
+  const m = /(?:^|[^\d])(\d{2,4})[x×](\d{2,4})(?:[^\d]|$)/i.exec(url);
+  if (m) return { width: Number(m[1]), height: Number(m[2]) };
+  return { width: 0, height: 0 };
+}
+
 function absolute(raw, base) {
   if (!raw) return '';
   let value = String(raw).trim().replace(/^["']|["']$/g, '');
@@ -70,13 +80,14 @@ export async function scanPage(rawUrl) {
     if (/(^|\/)(pixel|spacer|blank|1x1)\b/i.test(href)) return;
     if (map.has(href)) return;
     const kind = hint.kind || guessKind(href);
+    const size = guessSize(href, hint);
     map.set(href, {
       url: href,
       name: nameFromUrl(href),
       kind,
       origin: hint.origin || 'img',
-      width: hint.width || 0,
-      height: hint.height || 0,
+      width: size.width,
+      height: size.height,
     });
   };
 
@@ -84,7 +95,13 @@ export async function scanPage(rawUrl) {
     const rel = String($(el).attr('rel') || '').toLowerCase();
     if (!/(^|\s)(icon|apple-touch-icon|apple-touch-icon-precomposed|mask-icon|image_src)(\s|$)/.test(rel)) return;
     const href = $(el).attr('href');
-    if (href) add(href, { origin: 'icon' });
+    if (!href) return;
+    const size = /(\d+)\s*[x×]\s*(\d+)/i.exec(String($(el).attr('sizes') || ''));
+    add(href, {
+      origin: 'icon',
+      width: size ? Number(size[1]) : 0,
+      height: size ? Number(size[2]) : 0,
+    });
   });
   $('meta[property="og:image"], meta[property="og:image:url"], meta[name="twitter:image"]').each((_, el) => {
     const href = $(el).attr('content');
@@ -92,9 +109,11 @@ export async function scanPage(rawUrl) {
   });
   $('img').each((_, el) => {
     const $el = $(el);
-    add($el.attr('src'), { origin: 'img' });
-    for (const u of parseSrcset($el.attr('srcset'), finalUrl)) add(u, { origin: 'img' });
-    add($el.attr('data-src'), { origin: 'img' });
+    const width = Number(String($el.attr('width') || '').replace(/[^\d.]/g, '')) || 0;
+    const height = Number(String($el.attr('height') || '').replace(/[^\d.]/g, '')) || 0;
+    add($el.attr('src'), { origin: 'img', width, height });
+    for (const u of parseSrcset($el.attr('srcset'), finalUrl)) add(u, { origin: 'img', width, height });
+    add($el.attr('data-src'), { origin: 'img', width, height });
   });
   $('source').each((_, el) => {
     for (const u of parseSrcset($(el).attr('srcset'), finalUrl)) add(u, { origin: 'img' });
@@ -109,8 +128,12 @@ export async function scanPage(rawUrl) {
 
   const inlines = [];
   $('svg').each((i, el) => {
-    const svg = $.html(el);
+    let svg = $.html(el);
     if (!svg || svg.length < 40) return;
+    // 内联 SVG 作为独立图片预览时必须带 xmlns，否则浏览器不会渲染
+    if (!/xmlns\s*=/.test(svg.slice(0, 400))) {
+      svg = svg.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+    }
     const $el = $(el);
     const label =
       $el.attr('id') ||
@@ -118,13 +141,16 @@ export async function scanPage(rawUrl) {
       $el.find('title').first().text() ||
       $el.attr('aria-label') ||
       '';
+    const vb = /\bviewBox\s*=\s*["']\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)/i.exec(svg);
+    const wid = /\swidth\s*=\s*["'](\d{2,4})(?:px)?["']/i.exec(svg);
+    const hei = /\sheight\s*=\s*["'](\d{2,4})(?:px)?["']/i.exec(svg);
     inlines.push({
       url: `inline:${i}`,
       name: label ? nameFromUrl(label) : `inline-svg-${i + 1}`,
       kind: 'svg',
       origin: 'inline',
-      width: 0,
-      height: 0,
+      width: vb ? Math.round(Number(vb[1])) : wid ? Number(wid[1]) : 0,
+      height: vb ? Math.round(Number(vb[2])) : hei ? Number(hei[1]) : 0,
       svg,
     });
   });
@@ -139,9 +165,15 @@ export async function scanPage(rawUrl) {
   };
 }
 
-export async function fetchImageBuffer(rawUrl) {
+export async function fetchImageBuffer(rawUrl, referer = '') {
+  const headers = {
+    'user-agent': UA,
+    accept: 'image/*,*/*',
+    'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8',
+  };
+  if (referer) headers.referer = referer;
   const res = await fetch(rawUrl, {
-    headers: { 'user-agent': UA, accept: 'image/*,*/*' },
+    headers,
     redirect: 'follow',
     signal: AbortSignal.timeout(30000),
   });
@@ -155,10 +187,11 @@ export async function fetchImageBuffer(rawUrl) {
 
 const thumbCache = new Map();
 
-export async function remoteThumb(rawUrl) {
-  if (thumbCache.has(rawUrl)) return thumbCache.get(rawUrl);
+export async function remoteThumb(rawUrl, referer = '') {
+  const cacheKey = referer ? `${rawUrl}::${referer}` : rawUrl;
+  if (thumbCache.has(cacheKey)) return thumbCache.get(cacheKey);
   const job = (async () => {
-    const { buffer } = await fetchImageBuffer(rawUrl);
+    const { buffer } = await fetchImageBuffer(rawUrl, referer);
     const head = buffer.slice(0, 512).toString('utf8');
     if (/<svg[\s>]/i.test(head) || rawUrl.toLowerCase().includes('.svg')) {
       const png = await renderSvgBuffer(buffer, 160);
@@ -172,14 +205,14 @@ export async function remoteThumb(rawUrl) {
       .png()
       .toBuffer();
   })();
-  thumbCache.set(rawUrl, job);
+  thumbCache.set(cacheKey, job);
   if (thumbCache.size > 300) thumbCache.delete(thumbCache.keys().next().value);
   try {
     const result = await job;
-    thumbCache.set(rawUrl, result);
+    thumbCache.set(cacheKey, result);
     return result;
   } catch (err) {
-    thumbCache.delete(rawUrl);
+    thumbCache.delete(cacheKey);
     throw err;
   }
 }

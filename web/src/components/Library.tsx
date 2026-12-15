@@ -41,6 +41,9 @@ export default function Library({
   const [renamingCheck, setRenamingCheck] = useState<{ available: boolean; suggested: string } | null>(null);
   const [moving, setMoving] = useState<{ asset: Asset; folder: string } | null>(null);
   const [deleting, setDeleting] = useState<Asset | null>(null);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [working, setWorking] = useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
     const saved = localStorage.getItem(VIEW_KEY);
@@ -101,6 +104,32 @@ export default function Library({
 
   const svgCount = assets.filter((a) => a.kind === 'svg').length;
   const rasterCount = assets.length - svgCount;
+
+  // 筛选变化后清掉不可见的选中项，避免误删
+  useEffect(() => {
+    setSelected((prev) => {
+      if (!prev.size) return prev;
+      const valid = new Set(filtered.map((asset) => asset.id));
+      const next = new Set<string>();
+      for (const id of prev) if (valid.has(id)) next.add(id);
+      return next.size === prev.size ? prev : next;
+    });
+  }, [filtered]);
+
+  const allVisibleSelected = filtered.length > 0 && filtered.every((asset) => selected.has(asset.id));
+
+  function toggleSelected(id: string) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleSelectAll() {
+    setSelected(allVisibleSelected ? new Set() : new Set(filtered.map((asset) => asset.id)));
+  }
 
   useEffect(() => {
     if (!renaming) {
@@ -182,6 +211,30 @@ export default function Library({
     } finally {
       setWorking(false);
     }
+  }
+
+  async function submitBulkDelete() {
+    const targets = assets.filter((asset) => selected.has(asset.id));
+    if (!targets.length) return;
+    setWorking(true);
+    let done = 0;
+    let failed = 0;
+    for (const asset of targets) {
+      try {
+        await onDelete(asset);
+        done += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    setWorking(false);
+    setBulkDeleting(false);
+    setSelectMode(false);
+    setSelected(new Set());
+    toast(
+      failed ? `已删除 ${done} 个素材，${failed} 个删除失败` : `已删除 ${done} 个素材`,
+      failed ? 'error' : 'success',
+    );
   }
 
   /** 重复/相似标记支持直接跳转到对应素材或项目文件 */
@@ -309,6 +362,41 @@ export default function Library({
         </div>
       </div>
 
+      {filtered.length > 0 ? (
+        <div className={`bulk-bar ${selectMode ? 'is-active' : ''}`}>
+          {selectMode ? (
+            <label className="check-row">
+              <input type="checkbox" checked={allVisibleSelected} onChange={toggleSelectAll} />
+              <span>{selected.size ? `已选 ${selected.size} 个` : `全选当前 ${filtered.length} 个`}</span>
+            </label>
+          ) : (
+            <span className="bulk-hint">共 {filtered.length} 个素材 · 勾选后可批量删除</span>
+          )}
+          <div className="bulk-actions">
+            {selectMode ? (
+              <>
+                <Button size="sm" variant="ghost" onClick={() => { setSelectMode(false); setSelected(new Set()); }}>
+                  取消选择
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  icon="trash"
+                  disabled={!selected.size}
+                  onClick={() => setBulkDeleting(true)}
+                >
+                  删除选中
+                </Button>
+              </>
+            ) : (
+              <Button size="sm" icon="check" onClick={() => setSelectMode(true)}>
+                批量选择
+              </Button>
+            )}
+          </div>
+        </div>
+      ) : null}
+
       {filtered.length === 0 ? (
         <div className="empty-state">
           <div className="empty-icon">
@@ -329,7 +417,20 @@ export default function Library({
       ) : viewMode === 'list' ? (
         <div className="asset-list">
           {filtered.map((asset) => (
-            <article key={asset.id} className="asset-row" onClick={() => onOpen(asset.id)}>
+            <article
+              key={asset.id}
+              className={`asset-row ${selectMode ? 'is-selecting' : ''} ${selected.has(asset.id) ? 'is-selected' : ''}`}
+              onClick={() => (selectMode ? toggleSelected(asset.id) : onOpen(asset.id))}
+            >
+              {selectMode ? (
+                <label className="row-check" onClick={(e) => e.stopPropagation()}>
+                  <input
+                    type="checkbox"
+                    checked={selected.has(asset.id)}
+                    onChange={() => toggleSelected(asset.id)}
+                  />
+                </label>
+              ) : null}
               <div className="asset-row-thumb">
                 <img src={asset.previewUrl} alt={asset.name} loading="lazy" draggable={false} />
               </div>
@@ -371,8 +472,21 @@ export default function Library({
       ) : (
         <div className={`asset-grid ${viewMode === 'compact' ? 'is-compact' : ''}`}>
           {filtered.map((asset) => (
-            <article key={asset.id} className="asset-card" onClick={() => onOpen(asset.id)}>
+            <article
+              key={asset.id}
+              className={`asset-card ${selectMode ? 'is-selecting' : ''} ${selected.has(asset.id) ? 'is-selected' : ''}`}
+              onClick={() => (selectMode ? toggleSelected(asset.id) : onOpen(asset.id))}
+            >
               <div className="asset-thumb">
+                {selectMode ? (
+                  <label className="card-check" onClick={(e) => e.stopPropagation()}>
+                    <input
+                      type="checkbox"
+                      checked={selected.has(asset.id)}
+                      onChange={() => toggleSelected(asset.id)}
+                    />
+                  </label>
+                ) : null}
                 <img src={asset.previewUrl} alt={asset.name} loading="lazy" draggable={false} />
                 <span className={`badge badge-kind is-${asset.kind}`}>{KIND_LABEL[asset.ext] || asset.ext}</span>
                 {asset.duplicate ? (
@@ -519,6 +633,21 @@ export default function Library({
         loading={working}
         onCancel={() => setDeleting(null)}
         onConfirm={() => void submitDelete()}
+      />
+
+      <ConfirmDialog
+        open={bulkDeleting}
+        title="批量删除素材"
+        message={
+          <>
+            确定删除已选中的 <b>{selected.size}</b> 个素材吗？素材原件与派生文件都会被删除，已发布的图标不受影响。
+          </>
+        }
+        confirmLabel={`删除 ${selected.size} 个`}
+        danger
+        loading={working}
+        onCancel={() => setBulkDeleting(false)}
+        onConfirm={() => void submitBulkDelete()}
       />
     </div>
   );

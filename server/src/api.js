@@ -265,7 +265,7 @@ export function createApi() {
       if (!url) throw new Error('缺少 url');
       res.set('Cache-Control', 'public, max-age=3600');
       res.set('Content-Type', 'image/png');
-      res.send(await remoteThumb(url));
+      res.send(await remoteThumb(url, String(req.query.ref || '')));
     }),
   );
 
@@ -284,7 +284,7 @@ export function createApi() {
             buffer = Buffer.from(item.svg, 'utf8');
             filename = `${item.name || 'inline-svg'}.svg`;
           } else {
-            const fetched = await fetchImageBuffer(item.url);
+            const fetched = await fetchImageBuffer(item.url, String(req.body?.pageUrl || ''));
             buffer = fetched.buffer;
             filename = decodeURIComponent(new URL(fetched.finalUrl).pathname.split('/').pop() || '');
             if (!filename || !/\.(svg|png|jpe?g|webp|gif)$/i.test(filename)) {
@@ -535,19 +535,19 @@ export function createApi() {
       const index = getRepoIndex();
       for (const asset of assets) {
         const hit = asset.duplicate?.repoRel;
-        if (hit) {
-          const file = index.files.find((f) => f.rel === hit);
-          repoMatches.push({
-            asset: assetPublic(asset),
-            distance: asset.duplicate.distance,
-            type: asset.duplicate.type,
-            repo: {
-              rel: hit,
-              name: file?.base || path.basename(hit, path.extname(hit)),
-              thumbUrl: `/api/repo/thumb?rel=${encodeURIComponent(hit)}`,
-            },
-          });
-        }
+        if (!hit) continue;
+        const file = index.files.find((f) => f.rel === hit);
+        if (!file) continue;
+        repoMatches.push({
+          asset: assetPublic(asset),
+          distance: asset.duplicate.distance,
+          type: asset.duplicate.type,
+          repo: {
+            rel: hit,
+            name: file.base || path.basename(hit, path.extname(hit)),
+            thumbUrl: `/api/repo/thumb?rel=${encodeURIComponent(hit)}`,
+          },
+        });
       }
       res.json({ exact, similar: similar.slice(0, 60), repo: repoMatches });
     }),

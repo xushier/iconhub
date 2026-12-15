@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AppConfig, Bootstrap, OutboxItem, RepoInfo } from '../types';
-import { Button, Icon, IconButton, Segmented, toast } from '../ui';
+import { Button, ConfirmDialog, Icon, IconButton, Segmented, toast } from '../ui';
 import { formatBytes } from '../design';
 
 type ViewMode = 'grid' | 'compact' | 'list';
@@ -53,6 +53,8 @@ export default function OutboxView({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const known = useRef<Set<string>>(new Set());
   const [deleting, setDeleting] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<OutboxItem | null>(null);
+  const [bulkRemoving, setBulkRemoving] = useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
     const saved = localStorage.getItem(VIEW_KEY);
     return saved === 'grid' || saved === 'compact' || saved === 'list' ? saved : 'grid';
@@ -89,6 +91,7 @@ export default function OutboxView({
     setDeleting(item.id);
     try {
       await onDelete(item.id);
+      setRemoving(null);
       setSelected((prev) => {
         const next = new Set(prev);
         next.delete(item.id);
@@ -99,6 +102,29 @@ export default function OutboxView({
     } finally {
       setDeleting(null);
     }
+  }
+
+  async function removeSelected() {
+    const targets = staged.filter((item) => selected.has(item.id));
+    if (!targets.length) return;
+    setDeleting('bulk');
+    let done = 0;
+    let failed = 0;
+    for (const item of targets) {
+      try {
+        await onDelete(item.id);
+        done += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    setDeleting(null);
+    setBulkRemoving(false);
+    setSelected(new Set());
+    toast(
+      failed ? `已移出 ${done} 个图标，${failed} 个失败` : `已从队列移出 ${done} 个图标`,
+      failed ? 'error' : 'success',
+    );
   }
 
   const steps = [
@@ -131,7 +157,7 @@ export default function OutboxView({
           className="asset-action is-danger"
           title="移出队列"
           disabled={deleting === item.id}
-          onClick={() => void remove(item)}
+          onClick={() => setRemoving(item)}
         >
           <Icon name="trash" size={14} />
         </button>
@@ -191,6 +217,15 @@ export default function OutboxView({
                   />
                   <span>全选</span>
                 </label>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  icon="trash"
+                  disabled={!selected.size}
+                  onClick={() => setBulkRemoving(true)}
+                >
+                  移出选中 {selected.size ? `(${selected.size})` : ''}
+                </Button>
                 <span className="muted-text">按加入顺序发布 · 原始图会保留在本地 data/originals</span>
               </div>
               {viewMode === 'list' ? (
@@ -234,7 +269,7 @@ export default function OutboxView({
                           icon="trash"
                           label="移出队列"
                           disabled={deleting === item.id}
-                          onClick={() => void remove(item)}
+                          onClick={() => setRemoving(item)}
                         />
                       </div>
                     </div>
@@ -354,6 +389,36 @@ export default function OutboxView({
           </div>
         </aside>
       </div>
+
+      <ConfirmDialog
+        open={!!removing}
+        title="移出待发布队列"
+        message={
+          <>
+            确定把「<b>{removing?.name}</b>」从待发布队列移出吗？素材库中的原始素材不受影响。
+          </>
+        }
+        confirmLabel="移出队列"
+        danger
+        loading={deleting === removing?.id}
+        onCancel={() => setRemoving(null)}
+        onConfirm={() => removing && void remove(removing)}
+      />
+
+      <ConfirmDialog
+        open={bulkRemoving}
+        title="批量移出队列"
+        message={
+          <>
+            确定把已选中的 <b>{selected.size}</b> 个图标移出待发布队列吗？素材库中的原始素材不受影响。
+          </>
+        }
+        confirmLabel={`移出 ${selected.size} 个`}
+        danger
+        loading={deleting === 'bulk'}
+        onCancel={() => setBulkRemoving(false)}
+        onConfirm={() => void removeSelected()}
+      />
     </div>
   );
 }
