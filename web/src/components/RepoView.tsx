@@ -86,6 +86,9 @@ export default function RepoView({
   const [renaming, setRenaming] = useState<{ file: RepoFile; value: string } | null>(null);
   const [moving, setMoving] = useState<{ file: RepoFile; category: string } | null>(null);
   const [deleting, setDeleting] = useState<RepoFile | null>(null);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [committing, setCommitting] = useState<{ message: string } | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
     const saved = localStorage.getItem(VIEW_KEY);
@@ -162,6 +165,61 @@ export default function RepoView({
   const counts = data?.counts || repo?.index?.counts || {};
   const total =
     Number(counts['border-radius'] || 0) + Number(counts.circle || 0) + Number(counts.svg || 0);
+
+  useEffect(() => {
+    setSelected((prev) => {
+      if (!prev.size) return prev;
+      const valid = new Set(files.map((file) => file.rel));
+      const next = new Set<string>();
+      for (const rel of prev) if (valid.has(rel)) next.add(rel);
+      return next.size === prev.size ? prev : next;
+    });
+  }, [files]);
+
+  const allPageSelected = pageFiles.length > 0 && pageFiles.every((file) => selected.has(file.rel));
+
+  function toggleSelected(rel: string) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(rel)) next.delete(rel);
+      else next.add(rel);
+      return next;
+    });
+  }
+
+  function toggleSelectPage() {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (allPageSelected) pageFiles.forEach((file) => next.delete(file.rel));
+      else pageFiles.forEach((file) => next.add(file.rel));
+      return next;
+    });
+  }
+
+  async function submitBulkDelete() {
+    const targets = files.filter((file) => selected.has(file.rel));
+    if (!targets.length) return;
+    setWorking('bulk-delete');
+    let done = 0;
+    let failed = 0;
+    for (const file of targets) {
+      try {
+        await api.deleteRepo(file.rel);
+        done += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    setWorking('');
+    setBulkDeleting(false);
+    setSelectMode(false);
+    setSelected(new Set());
+    toast(
+      failed ? `已删除 ${done} 个文件，${failed} 个失败` : `已删除 ${done} 个项目文件`,
+      failed ? 'error' : 'success',
+    );
+    await refreshAll();
+  }
 
   async function refreshAll() {
     await load();
@@ -392,6 +450,48 @@ export default function RepoView({
         />
       </div>
 
+      {files.length > 0 || selectMode ? (
+        <div className={`bulk-bar ${selectMode ? 'is-active' : ''}`}>
+          {selectMode ? (
+            <label className="check-row">
+              <input type="checkbox" checked={allPageSelected} onChange={toggleSelectPage} />
+              <span>{selected.size ? `已选 ${selected.size} 个文件` : `全选本页 ${pageFiles.length} 个`}</span>
+            </label>
+          ) : (
+            <span className="bulk-hint">共 {files.length} 个项目文件 · 勾选后可批量删除</span>
+          )}
+          <div className="bulk-actions">
+            {selectMode ? (
+              <>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setSelectMode(false);
+                    setSelected(new Set());
+                  }}
+                >
+                  取消选择
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  icon="trash"
+                  disabled={!selected.size}
+                  onClick={() => setBulkDeleting(true)}
+                >
+                  删除选中
+                </Button>
+              </>
+            ) : (
+              <Button size="sm" icon="check" onClick={() => setSelectMode(true)}>
+                批量选择
+              </Button>
+            )}
+          </div>
+        </div>
+      ) : null}
+
       {loading ? (
         <div className="empty-state is-compact">
           <p>正在读取项目文件…</p>
@@ -407,7 +507,20 @@ export default function RepoView({
       ) : viewMode === 'list' ? (
         <div className="asset-list repo-list">
           {pageFiles.map((file) => (
-            <article key={file.rel} className="asset-row">
+            <article
+              key={file.rel}
+              className={`asset-row ${selectMode ? 'is-selecting' : ''} ${selected.has(file.rel) ? 'is-selected' : ''}`}
+              onClick={() => (selectMode ? toggleSelected(file.rel) : undefined)}
+            >
+              {selectMode ? (
+                <label className="row-check" onClick={(e) => e.stopPropagation()}>
+                  <input
+                    type="checkbox"
+                    checked={selected.has(file.rel)}
+                    onChange={() => toggleSelected(file.rel)}
+                  />
+                </label>
+              ) : null}
               <div className="asset-row-thumb">
                 <LazyThumb src={file.thumbUrl} alt={file.base} />
               </div>
@@ -432,8 +545,21 @@ export default function RepoView({
       ) : (
         <div className={`repo-grid ${viewMode === 'compact' ? 'is-compact' : ''}`}>
           {pageFiles.map((file) => (
-            <article key={file.rel} className="repo-card">
+            <article
+              key={file.rel}
+              className={`repo-card ${selectMode ? 'is-selecting' : ''} ${selected.has(file.rel) ? 'is-selected' : ''}`}
+              onClick={() => (selectMode ? toggleSelected(file.rel) : undefined)}
+            >
               <div className="repo-thumb">
+                {selectMode ? (
+                  <label className="card-check" onClick={(e) => e.stopPropagation()}>
+                    <input
+                      type="checkbox"
+                      checked={selected.has(file.rel)}
+                      onChange={() => toggleSelected(file.rel)}
+                    />
+                  </label>
+                ) : null}
                 <LazyThumb src={file.thumbUrl} alt={file.base} />
                 <span className="badge badge-kind is-repo">{file.ext.toUpperCase()}</span>
                 <span className="badge badge-cat">{CATEGORY_LABEL[file.cat] || file.cat}</span>
@@ -590,6 +716,21 @@ export default function RepoView({
         loading={working === 'delete'}
         onCancel={() => setDeleting(null)}
         onConfirm={() => void submitDelete()}
+      />
+
+      <ConfirmDialog
+        open={bulkDeleting}
+        title="批量删除项目文件"
+        message={
+          <>
+            确定删除已选中的 <b>{selected.size}</b> 个项目文件吗？文件会从本地仓库移除，推送后远程也会同步删除。
+          </>
+        }
+        confirmLabel={`删除 ${selected.size} 个`}
+        danger
+        loading={working === 'bulk-delete'}
+        onCancel={() => setBulkDeleting(false)}
+        onConfirm={() => void submitBulkDelete()}
       />
     </div>
   );

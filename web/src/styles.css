@@ -1304,6 +1304,17 @@ input[type='checkbox'] {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
+.repo-card.is-selecting .asset-actions,
+.repo-card.is-selecting .badge-kind,
+.repo-card.is-selecting .badge-cat {
+  display: none;
+}
+
+.repo-card.is-selected {
+  border-color: color-mix(in srgb, var(--accent) 62%, var(--line));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
 .asset-row.is-selected {
   background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
