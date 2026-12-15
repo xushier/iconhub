@@ -40,6 +40,7 @@ export default function App() {
   const [repo, setRepo] = useState<RepoInfo | null>(null);
   const [git, setGit] = useState<Bootstrap['git']>(null);
   const [view, setView] = useState<View>('library');
+  const [repoFocus, setRepoFocus] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ assetId: string; itemId?: string } | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -285,6 +286,10 @@ export default function App() {
             assets={assets}
             stagedCount={staged.length}
             onOpen={(id) => setEditing({ assetId: id })}
+            onOpenRepo={(rel) => {
+              setRepoFocus(rel || null);
+              setView('repo');
+            }}
             onImport={() => setImportOpen(true)}
             onDelete={async (asset) => {
               await api.deleteAsset(asset.id);
@@ -326,6 +331,8 @@ export default function App() {
           <RepoView
             repo={repo}
             git={git}
+            focusRel={repoFocus}
+            onFocusApplied={() => setRepoFocus(null)}
             onOpenSettings={() => setSettingsOpen(true)}
             onChanged={async () => {
               await refresh();

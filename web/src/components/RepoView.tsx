@@ -16,6 +16,8 @@ type CategoryFilter = 'all' | 'border-radius' | 'circle' | 'svg';
 const ALL_FOLDERS = '__all__';
 const UNGROUPED = '未分组';
 const PAGE_SIZE = 48;
+const VIEW_KEY = 'hd-icons-repo-view';
+type ViewMode = 'grid' | 'compact' | 'list';
 const CATEGORY_LABEL: Record<string, string> = {
   'border-radius': '圆角矩形',
   circle: '圆形',
@@ -61,11 +63,15 @@ function LazyThumb({ src, alt }: { src: string; alt: string }) {
 export default function RepoView({
   repo,
   git,
+  focusRel,
+  onFocusApplied,
   onOpenSettings,
   onChanged,
 }: {
   repo: RepoInfo | null;
   git: Bootstrap['git'];
+  focusRel?: string | null;
+  onFocusApplied?: () => void;
   onOpenSettings: () => void;
   onChanged: () => Promise<void>;
 }) {
@@ -80,6 +86,24 @@ export default function RepoView({
   const [moving, setMoving] = useState<{ file: RepoFile; category: string } | null>(null);
   const [deleting, setDeleting] = useState<RepoFile | null>(null);
   const [committing, setCommitting] = useState<{ message: string } | null>(null);
+  const [viewMode, setViewMode] = useState<ViewMode>(() => {
+    const saved = localStorage.getItem(VIEW_KEY);
+    return saved === 'grid' || saved === 'compact' || saved === 'list' ? saved : 'grid';
+  });
+
+  useEffect(() => {
+    localStorage.setItem(VIEW_KEY, viewMode);
+  }, [viewMode]);
+
+  // 从素材库点击「重复/相似」时，跳到项目页并直接定位到对应文件
+  useEffect(() => {
+    if (!focusRel) return;
+    const base = focusRel.split('/').pop()?.replace(/\.[^.]+$/, '') || '';
+    setCategory('all');
+    setFolder(ALL_FOLDERS);
+    setSearch(base);
+    onFocusApplied?.();
+  }, [focusRel, onFocusApplied]);
 
   const load = useCallback(async () => {
     if (!repo?.exists) {
@@ -234,6 +258,49 @@ export default function RepoView({
     }
   }
 
+  function renderFileActions(file: RepoFile) {
+    return (
+      <>
+        <a className="asset-action" title="下载" href={file.downloadUrl} download onClick={(e) => e.stopPropagation()}>
+          <Icon name="download" size={14} />
+        </a>
+        <button
+          type="button"
+          className="asset-action"
+          title="重命名"
+          onClick={(e) => {
+            e.stopPropagation();
+            setRenaming({ file, value: file.base });
+          }}
+        >
+          <Icon name="pencil" size={14} />
+        </button>
+        <button
+          type="button"
+          className="asset-action"
+          title="移动到其他分类"
+          onClick={(e) => {
+            e.stopPropagation();
+            setMoving({ file, category: file.cat });
+          }}
+        >
+          <Icon name="move" size={14} />
+        </button>
+        <button
+          type="button"
+          className="asset-action is-danger"
+          title="删除"
+          onClick={(e) => {
+            e.stopPropagation();
+            setDeleting(file);
+          }}
+        >
+          <Icon name="trash" size={14} />
+        </button>
+      </>
+    );
+  }
+
   if (!repo?.exists) {
     return (
       <div className="view">
@@ -272,6 +339,15 @@ export default function RepoView({
             />
             {search ? <IconButton icon="x" label="清空" onClick={() => setSearch('')} /> : null}
           </div>
+          <Segmented
+            value={viewMode}
+            onChange={setViewMode}
+            options={[
+              { value: 'grid' as const, label: '标准', icon: 'grid' },
+              { value: 'compact' as const, label: '紧凑', icon: 'gridSmall' },
+              { value: 'list' as const, label: '列表', icon: 'list' },
+            ]}
+          />
           <Button icon="download" loading={working === 'pull'} onClick={() => void pullLatest()}>
             拉取更新
           </Button>
@@ -342,54 +418,51 @@ export default function RepoView({
           <h2>{data?.files.length ? '没有匹配的文件' : '这个分类还没有文件'}</h2>
           <p>在编辑器里发布图标后，文件会累积到三个分类目录，可在这里统一推送到 GitHub。</p>
         </div>
+      ) : viewMode === 'list' ? (
+        <div className="asset-list repo-list">
+          {pageFiles.map((file) => (
+            <article key={file.rel} className="asset-row">
+              <div className="asset-row-thumb">
+                <LazyThumb src={file.thumbUrl} alt={file.base} />
+              </div>
+              <div className="asset-row-main">
+                <b title={file.rel}>{file.base}</b>
+                <span>
+                  {CATEGORY_LABEL[file.cat] || file.cat} · {file.ext.toUpperCase()}
+                </span>
+              </div>
+              <span className="asset-row-folder" title="文件夹所在分类">
+                <Icon name="folder" size={12} />
+                {file.folder || UNGROUPED}
+              </span>
+              <span className="asset-row-size">{formatBytes(file.size)}</span>
+              <span className="asset-row-tag">
+                <span className="row-badge">{file.ext.toUpperCase()}</span>
+              </span>
+              <div className="asset-row-actions">{renderFileActions(file)}</div>
+            </article>
+          ))}
+        </div>
       ) : (
-        <div className="repo-grid">
+        <div className={`repo-grid ${viewMode === 'compact' ? 'is-compact' : ''}`}>
           {pageFiles.map((file) => (
             <article key={file.rel} className="repo-card">
               <div className="repo-thumb">
                 <LazyThumb src={file.thumbUrl} alt={file.base} />
                 <span className="badge badge-kind is-repo">{file.ext.toUpperCase()}</span>
                 <span className="badge badge-cat">{CATEGORY_LABEL[file.cat] || file.cat}</span>
-                <div className="asset-actions">
-                  <a className="asset-action" title="下载" href={file.downloadUrl} download>
-                    <Icon name="download" size={14} />
-                  </a>
-                  <button
-                    type="button"
-                    className="asset-action"
-                    title="重命名"
-                    onClick={() => setRenaming({ file, value: file.base })}
-                  >
-                    <Icon name="pencil" size={14} />
-                  </button>
-                  <button
-                    type="button"
-                    className="asset-action"
-                    title="移动"
-                    onClick={() => setMoving({ file, category: file.cat })}
-                  >
-                    <Icon name="move" size={14} />
-                  </button>
-                  <button
-                    type="button"
-                    className="asset-action is-danger"
-                    title="删除"
-                    onClick={() => setDeleting(file)}
-                  >
-                    <Icon name="trash" size={14} />
-                  </button>
-                </div>
+                <div className="asset-actions">{renderFileActions(file)}</div>
               </div>
               <div className="asset-meta">
                 <div className="asset-name" title={file.rel}>
                   {file.base}
                 </div>
                 <div className="asset-sub">
-                  <span className="asset-folder">
+                  <span className="asset-folder" title={file.folder || UNGROUPED}>
                     <Icon name="folder" size={11} />
-                    {file.folder}
+                    <span className="asset-folder-name">{file.folder || UNGROUPED}</span>
                   </span>
-                  {formatBytes(file.size)}
+                  <span className="asset-size">{formatBytes(file.size)}</span>
                 </div>
               </div>
             </article>

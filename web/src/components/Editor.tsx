@@ -8,7 +8,7 @@ import {
   subjectMetrics,
 } from '@shared/compose.js';
 import { SHAPES } from '@shared/shapes.js';
-import type { Asset, Category, OutboxItem, ShapeKey, Spec } from '../types';
+import type { Asset, Category, EffectSpec, OutboxItem, ShapeKey, Spec } from '../types';
 import { api } from '../api';
 import {
   Button,
@@ -52,8 +52,8 @@ function ShadowFields({
   value,
   onChange,
 }: {
-  value: Spec['shadow'];
-  onChange: (patch: Partial<Spec['shadow']>) => void;
+  value: Spec['bg']['shadow'];
+  onChange: (patch: Partial<Spec['bg']['shadow']>) => void;
 }) {
   return (
     <>
@@ -100,6 +100,164 @@ function ShadowFields({
         suffix="px"
         onChange={(size) => onChange({ size })}
       />
+    </>
+  );
+}
+
+type FxPatch = {
+  outline?: Partial<EffectSpec['outline']>;
+  innerGlow?: Partial<EffectSpec['innerGlow']>;
+  glow?: Partial<EffectSpec['glow']>;
+  shadow?: Partial<EffectSpec['shadow']>;
+};
+
+/** 背景与主体共用的效果参数：轮廓（内/外/居中）、内发光、外发光、投影 */
+function EffectFields({
+  value,
+  onChange,
+}: {
+  value: EffectSpec;
+  onChange: (patch: FxPatch) => void;
+}) {
+  return (
+    <>
+      <Section
+        title="轮廓（描边）"
+        icon="image"
+        defaultOpen={false}
+        actions={
+          <Switch
+            checked={value.outline.enabled}
+            onChange={(enabled) => onChange({ outline: { enabled } })}
+          />
+        }
+      >
+        <Segmented
+          full
+          value={value.outline.position}
+          onChange={(position) => onChange({ outline: { position } })}
+          options={[
+            { value: 'inner' as const, label: '内部' },
+            { value: 'center' as const, label: '居中' },
+            { value: 'outer' as const, label: '外部' },
+          ]}
+        />
+        <ColorField
+          label="描边颜色"
+          value={value.outline.color}
+          onChange={(color) => onChange({ outline: { color } })}
+        />
+        <div className="field-pair">
+          <NumberField
+            label="粗细"
+            value={Math.round(value.outline.width)}
+            min={0}
+            max={64}
+            suffix="px"
+            onChange={(width) => onChange({ outline: { width } })}
+          />
+          <NumberField
+            label="不透明度"
+            value={Math.round(value.outline.opacity * 100)}
+            min={0}
+            max={100}
+            suffix="%"
+            onChange={(opacity) => onChange({ outline: { opacity: opacity / 100 } })}
+          />
+        </div>
+      </Section>
+
+      <Section
+        title="内发光"
+        icon="sparkles"
+        defaultOpen={false}
+        actions={
+          <Switch
+            checked={value.innerGlow.enabled}
+            onChange={(enabled) => onChange({ innerGlow: { enabled } })}
+          />
+        }
+      >
+        <ColorField
+          label="发光颜色"
+          value={value.innerGlow.color}
+          onChange={(color) => onChange({ innerGlow: { color } })}
+        />
+        <SliderField
+          label="不透明度"
+          value={value.innerGlow.opacity}
+          min={0}
+          max={1}
+          step={0.01}
+          onChange={(opacity) => onChange({ innerGlow: { opacity } })}
+        />
+        <div className="field-pair">
+          <NumberField
+            label="大小"
+            value={Math.round(value.innerGlow.size)}
+            min={0}
+            max={160}
+            suffix="px"
+            onChange={(size) => onChange({ innerGlow: { size } })}
+          />
+          <NumberField
+            label="阻塞"
+            value={Math.round(value.innerGlow.choke * 100)}
+            min={0}
+            max={100}
+            suffix="%"
+            onChange={(choke) => onChange({ innerGlow: { choke: choke / 100 } })}
+          />
+        </div>
+      </Section>
+
+      <Section
+        title="外发光"
+        icon="sparkles"
+        defaultOpen={false}
+        actions={
+          <Switch
+            checked={value.glow.enabled}
+            onChange={(enabled) => onChange({ glow: { enabled } })}
+          />
+        }
+      >
+        <ColorField
+          label="发光颜色"
+          value={value.glow.color}
+          onChange={(color) => onChange({ glow: { color } })}
+        />
+        <SliderField
+          label="大小"
+          value={value.glow.blur}
+          min={0}
+          max={160}
+          suffix="px"
+          onChange={(blur) => onChange({ glow: { blur } })}
+        />
+        <SliderField
+          label="不透明度"
+          value={value.glow.opacity}
+          min={0}
+          max={1}
+          step={0.01}
+          onChange={(opacity) => onChange({ glow: { opacity } })}
+        />
+      </Section>
+
+      <Section
+        title="投影（阴影）"
+        icon="layers"
+        defaultOpen={false}
+        actions={
+          <Switch
+            checked={value.shadow.enabled}
+            onChange={(enabled) => onChange({ shadow: { enabled } })}
+          />
+        }
+      >
+        <ShadowFields value={value.shadow} onChange={(patch) => onChange({ shadow: patch })} />
+      </Section>
     </>
   );
 }
@@ -155,6 +313,7 @@ export default function Editor({
   const [dragMode, setDragMode] = useState<'move' | 'scale' | 'rotate' | null>(null);
   const [guides, setGuides] = useState({ x: false, y: false });
   const [dragSubject, setDragSubject] = useState<Spec['subject'] | null>(null);
+  const [tab, setTab] = useState<'preset' | 'bg' | 'subject'>('preset');
 
   const dragRef = useRef<DragState | null>(null);
   const dragSubjectRef = useRef<Spec['subject'] | null>(null);
@@ -367,13 +526,24 @@ export default function Editor({
     const m = subjectMetrics({ ...currentRef.current.spec, subject: next }, subject);
     const group = el.querySelector(`[id="editor-${asset.id}-subject"]`) as SVGGElement | null;
     if (!group) return;
-    group.setAttribute('transform', `translate(${m.cx.toFixed(2)} ${m.cy.toFixed(2)}) rotate(${m.rotation.toFixed(2)})`);
+    const transform = `translate(${m.cx.toFixed(2)} ${m.cy.toFixed(2)}) rotate(${m.rotation.toFixed(2)})`;
+    group.setAttribute('transform', transform);
     const image = group.querySelector('image');
-    if (!image) return;
-    image.setAttribute('x', (-m.width / 2).toFixed(2));
-    image.setAttribute('y', (-m.height / 2).toFixed(2));
-    image.setAttribute('width', m.width.toFixed(2));
-    image.setAttribute('height', m.height.toFixed(2));
+    if (image) {
+      image.setAttribute('x', (-m.width / 2).toFixed(2));
+      image.setAttribute('y', (-m.height / 2).toFixed(2));
+      image.setAttribute('width', m.width.toFixed(2));
+      image.setAttribute('height', m.height.toFixed(2));
+    }
+    // 镂空用的剪影与主体同步位移，拖拽时洞口不会滞后
+    const knockoutSource = el.querySelector(`[id="editor-${asset.id}-ko-src"]`) as SVGImageElement | null;
+    if (knockoutSource) {
+      knockoutSource.setAttribute('x', (-m.width / 2).toFixed(2));
+      knockoutSource.setAttribute('y', (-m.height / 2).toFixed(2));
+      knockoutSource.setAttribute('width', m.width.toFixed(2));
+      knockoutSource.setAttribute('height', m.height.toFixed(2));
+      knockoutSource.setAttribute('transform', transform);
+    }
   }
 
   function patchSpec(next: Partial<Spec>) {
@@ -382,29 +552,15 @@ export default function Editor({
   function patchBg(patch: Partial<Spec['bg']>) {
     apply((prev) => ({ ...prev, spec: normalizeSpec({ ...prev.spec, bg: { ...prev.spec.bg, ...patch } }) }));
   }
-  function patchOutline(patch: Partial<Spec['outline']>) {
-    apply((prev) => ({
-      ...prev,
-      spec: normalizeSpec({ ...prev.spec, outline: { ...prev.spec.outline, ...patch } }),
-    }));
-  }
-  function patchShadow(patch: Partial<Spec['shadow']>) {
-    apply((prev) => ({
-      ...prev,
-      spec: normalizeSpec({ ...prev.spec, shadow: { ...prev.spec.shadow, ...patch } }),
-    }));
-  }
-  function patchGlow(patch: Partial<Spec['glow']>) {
-    apply((prev) => ({
-      ...prev,
-      spec: normalizeSpec({ ...prev.spec, glow: { ...prev.spec.glow, ...patch } }),
-    }));
-  }
-  function patchInnerGlow(patch: Partial<Spec['innerGlow']>) {
-    apply((prev) => ({
-      ...prev,
-      spec: normalizeSpec({ ...prev.spec, innerGlow: { ...prev.spec.innerGlow, ...patch } }),
-    }));
+  function patchBgFx(patch: FxPatch) {
+    apply((prev) => {
+      const bg = { ...prev.spec.bg };
+      if (patch.outline) bg.outline = { ...bg.outline, ...patch.outline };
+      if (patch.innerGlow) bg.innerGlow = { ...bg.innerGlow, ...patch.innerGlow };
+      if (patch.glow) bg.glow = { ...bg.glow, ...patch.glow };
+      if (patch.shadow) bg.shadow = { ...bg.shadow, ...patch.shadow };
+      return { ...prev, spec: normalizeSpec({ ...prev.spec, bg }) };
+    });
   }
   function patchSubject(patch: Partial<Spec['subject']>) {
     apply((prev) => ({
@@ -412,17 +568,15 @@ export default function Editor({
       spec: normalizeSpec({ ...prev.spec, subject: { ...prev.spec.subject, ...patch } }),
     }));
   }
-  function patchSubjectShadow(patch: Partial<Spec['subject']['shadow']>) {
-    apply((prev) => ({
-      ...prev,
-      spec: normalizeSpec({
-        ...prev.spec,
-        subject: {
-          ...prev.spec.subject,
-          shadow: { ...prev.spec.subject.shadow, ...patch },
-        },
-      }),
-    }));
+  function patchSubjectFx(patch: FxPatch) {
+    apply((prev) => {
+      const subject = { ...prev.spec.subject };
+      if (patch.outline) subject.outline = { ...subject.outline, ...patch.outline };
+      if (patch.innerGlow) subject.innerGlow = { ...subject.innerGlow, ...patch.innerGlow };
+      if (patch.glow) subject.glow = { ...subject.glow, ...patch.glow };
+      if (patch.shadow) subject.shadow = { ...subject.shadow, ...patch.shadow };
+      return { ...prev, spec: normalizeSpec({ ...prev.spec, subject }) };
+    });
   }
 
   function toCanvas(event: ReactPointerEvent) {
@@ -845,6 +999,20 @@ export default function Editor({
               </div>
             </div>
 
+            <div className="inspector-tabs">
+              <Segmented
+                full
+                value={tab}
+                onChange={setTab}
+                options={[
+                  { value: 'preset' as const, label: '预设' },
+                  { value: 'bg' as const, label: '背景' },
+                  { value: 'subject' as const, label: '主体' },
+                ]}
+              />
+            </div>
+
+            {tab === 'preset' ? (
             <Section title="快速预设" icon="sparkles">
               <div className="preset-grid">
                 {PRESETS.map((preset) => {
@@ -879,164 +1047,62 @@ export default function Editor({
                 })}
               </div>
             </Section>
-
-            <Section title="背景" icon="palette">
-              <Segmented
-                full
-                value={current.spec.bg.type}
-                onChange={(type) => patchBg({ type })}
-                options={[
-                  { value: 'solid' as const, label: '纯色' },
-                  { value: 'gradient' as const, label: '渐变' },
-                  { value: 'none' as const, label: '透明' },
-                ]}
-              />
-              {current.spec.bg.type !== 'none' ? (
-                <>
-                  <ColorField
-                    label={current.spec.bg.type === 'gradient' ? '起始色' : '背景色'}
-                    value={current.spec.bg.color}
-                    swatches={asset.colors}
-                    onChange={(color) => patchBg({ color })}
+            ) : tab === 'bg' ? (
+              <>
+                <Section title="背景" icon="palette">
+                  <Segmented
+                    full
+                    value={current.spec.bg.type}
+                    onChange={(type) => patchBg({ type })}
+                    options={[
+                      { value: 'solid' as const, label: '纯色' },
+                      { value: 'gradient' as const, label: '渐变' },
+                      { value: 'none' as const, label: '透明' },
+                    ]}
                   />
-                  {current.spec.bg.type === 'gradient' ? (
+                  {current.spec.bg.type !== 'none' ? (
                     <>
                       <ColorField
-                        label="结束色"
-                        value={current.spec.bg.color2}
+                        label={current.spec.bg.type === 'gradient' ? '起始色' : '背景色'}
+                        value={current.spec.bg.color}
                         swatches={asset.colors}
-                        onChange={(color2) => patchBg({ color2 })}
+                        onChange={(color) => patchBg({ color })}
                       />
+                      {current.spec.bg.type === 'gradient' ? (
+                        <>
+                          <ColorField
+                            label="结束色"
+                            value={current.spec.bg.color2}
+                            swatches={asset.colors}
+                            onChange={(color2) => patchBg({ color2 })}
+                          />
+                          <SliderField
+                            label="渐变角度"
+                            value={current.spec.bg.angle}
+                            min={0}
+                            max={360}
+                            suffix="°"
+                            onChange={(angle) => patchBg({ angle })}
+                          />
+                        </>
+                      ) : null}
                       <SliderField
-                        label="渐变角度"
-                        value={current.spec.bg.angle}
+                        label="背景不透明度"
+                        value={current.spec.bg.opacity}
                         min={0}
-                        max={360}
-                        suffix="°"
-                        onChange={(angle) => patchBg({ angle })}
+                        max={1}
+                        step={0.01}
+                        onChange={(opacity) => patchBg({ opacity })}
                       />
                     </>
-                  ) : null}
-                  <SliderField
-                    label="背景不透明度"
-                    value={current.spec.bg.opacity}
-                    min={0}
-                    max={1}
-                    step={0.01}
-                    onChange={(opacity) => patchBg({ opacity })}
-                  />
-                </>
-              ) : (
-                <p className="field-hint">透明背景适合主体自身形状明确的图标，PNG 会保留透明区域。</p>
-              )}
-            </Section>
-
-            <Section title="轮廓与内发光" icon="image" defaultOpen={false}>
-              <Switch
-                checked={current.spec.outline.enabled}
-                label="内描边"
-                onChange={(enabled) => patchOutline({ enabled })}
-              />
-              {current.spec.outline.enabled ? (
-                <>
-                  <ColorField
-                    label="描边颜色"
-                    value={current.spec.outline.color}
-                    onChange={(color) => patchOutline({ color })}
-                  />
-                  <SliderField
-                    label="粗细"
-                    value={current.spec.outline.width}
-                    min={0}
-                    max={32}
-                    suffix="px"
-                    onChange={(width) => patchOutline({ width })}
-                  />
-                  <SliderField
-                    label="不透明度"
-                    value={current.spec.outline.opacity}
-                    min={0}
-                    max={1}
-                    step={0.01}
-                    onChange={(opacity) => patchOutline({ opacity })}
-                  />
-                </>
-              ) : null}
-              <div className="section-divider" />
-              <Switch
-                checked={current.spec.innerGlow.enabled}
-                label="内发光"
-                onChange={(enabled) => patchInnerGlow({ enabled })}
-              />
-              {current.spec.innerGlow.enabled ? (
-                <>
-                  <ColorField
-                    label="发光颜色"
-                    value={current.spec.innerGlow.color}
-                    onChange={(color) => patchInnerGlow({ color })}
-                  />
-                  <SliderField
-                    label="不透明度"
-                    value={current.spec.innerGlow.opacity}
-                    min={0}
-                    max={1}
-                    step={0.01}
-                    onChange={(opacity) => patchInnerGlow({ opacity })}
-                  />
-                  <SliderField
-                    label="大小"
-                    value={current.spec.innerGlow.size}
-                    min={0}
-                    max={120}
-                    suffix="px"
-                    onChange={(size) => patchInnerGlow({ size })}
-                  />
-                  <SliderField
-                    label="阻塞"
-                    value={Math.round(current.spec.innerGlow.choke * 100)}
-                    min={0}
-                    max={100}
-                    suffix="%"
-                    onChange={(choke) => patchInnerGlow({ choke: choke / 100 })}
-                  />
-                </>
-              ) : null}
-            </Section>
-
-            <Section title="投影与发光" icon="layers" defaultOpen={false}>
-              <Switch
-                checked={current.spec.shadow.enabled}
-                label="背景投影"
-                onChange={(enabled) => patchShadow({ enabled })}
-              />
-              {current.spec.shadow.enabled ? (
-                <ShadowFields value={current.spec.shadow} onChange={patchShadow} />
-              ) : null}
-              <div className="section-divider" />
-              <Switch checked={current.spec.glow.enabled} label="外发光" onChange={(enabled) => patchGlow({ enabled })} />
-              {current.spec.glow.enabled ? (
-                <>
-                  <ColorField label="发光颜色" value={current.spec.glow.color} onChange={(color) => patchGlow({ color })} />
-                  <SliderField
-                    label="发光模糊"
-                    value={current.spec.glow.blur}
-                    min={0}
-                    max={80}
-                    suffix="px"
-                    onChange={(blur) => patchGlow({ blur })}
-                  />
-                  <SliderField
-                    label="发光强度"
-                    value={current.spec.glow.opacity}
-                    min={0}
-                    max={1}
-                    step={0.01}
-                    onChange={(opacity) => patchGlow({ opacity })}
-                  />
-                </>
-              ) : null}
-            </Section>
-
+                  ) : (
+                    <p className="field-hint">透明背景适合主体自身形状明确的图标，PNG 会保留透明区域。</p>
+                  )}
+                </Section>
+                <EffectFields value={current.spec.bg} onChange={patchBgFx} />
+              </>
+            ) : (
+              <>
             <Section title="主体" icon="image">
               <div className="subject-meta">
                 <span>
@@ -1056,6 +1122,7 @@ export default function Editor({
                 onChange={(fit) => patchSubject({ fit })}
                 options={[
                   { value: 'contain' as const, label: '适应图标' },
+                  { value: 'fill' as const, label: '铺满安全区' },
                   { value: 'cover' as const, label: '铺满裁切' },
                 ]}
               />
@@ -1107,8 +1174,9 @@ export default function Editor({
                 onChange={(tint) => patchSubject({ tint })}
                 options={[
                   { value: 'original' as const, label: '原色' },
-                  { value: 'tint' as const, label: '单色染色' },
+                  { value: 'tint' as const, label: '单色' },
                   { value: 'invert' as const, label: '反色' },
+                  { value: 'knockout' as const, label: '镂空' },
                 ]}
               />
               {current.spec.subject.tint === 'tint' ? (
@@ -1119,15 +1187,13 @@ export default function Editor({
                   onChange={(tintColor) => patchSubject({ tintColor })}
                 />
               ) : null}
-              <Switch
-                checked={current.spec.subject.shadow.enabled}
-                label="主体阴影"
-                onChange={(enabled) => patchSubjectShadow({ enabled })}
-              />
-              {current.spec.subject.shadow.enabled ? (
-                <ShadowFields value={current.spec.subject.shadow} onChange={patchSubjectShadow} />
+              {current.spec.subject.tint === 'knockout' ? (
+                <p className="field-hint">镂空会用主体轮廓在背景上挖洞，背景需要有颜色才能看到效果。</p>
               ) : null}
             </Section>
+            <EffectFields value={current.spec.subject} onChange={patchSubjectFx} />
+              </>
+            )}
           </div>
 
           <div className="inspector-foot">

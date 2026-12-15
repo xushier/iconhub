@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { Asset } from '../types';
+import type { Asset, DuplicateRef } from '../types';
 import { api } from '../api';
 import { Button, ConfirmDialog, Icon, IconButton, Modal, Segmented, toast, useDebounced } from '../ui';
 import { formatBytes } from '../design';
@@ -16,6 +16,7 @@ export default function Library({
   assets,
   stagedCount,
   onOpen,
+  onOpenRepo,
   onImport,
   onDelete,
   onRename,
@@ -24,6 +25,7 @@ export default function Library({
   assets: Asset[];
   stagedCount: number;
   onOpen: (id: string) => void;
+  onOpenRepo: (rel?: string) => void;
   onImport: () => void;
   onDelete: (asset: Asset) => Promise<void>;
   onRename: (asset: Asset, name: string) => Promise<void>;
@@ -156,8 +158,16 @@ export default function Library({
     }
   }
 
-  function renderActions(asset: Asset) {
-    return (
+  /** 重复/相似标记支持直接跳转到对应素材或项目文件 */
+  function jumpDuplicate(dup: DuplicateRef) {
+    if (dup.assetId) {
+      onOpen(dup.assetId);
+      return;
+    }
+    if (dup.repoRel) onOpenRepo(dup.repoRel);
+  }
+
+  function renderActions(asset: Asset) {    return (
       <>
         <a
           className="asset-action"
@@ -312,9 +322,17 @@ export default function Library({
               <span className="asset-row-size">{formatBytes(asset.size)}</span>
               <span className="asset-row-tag">
                 {asset.duplicate ? (
-                  <span className="row-badge is-warn" title={asset.duplicate.repoRel || asset.duplicate.name}>
+                  <button
+                    type="button"
+                    className="row-badge is-warn is-linkable"
+                    title={`${asset.duplicate.name}（点击查看）`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      jumpDuplicate(asset.duplicate!);
+                    }}
+                  >
                     {asset.duplicate.type === 'exact' ? '重复' : '相似'}
-                  </span>
+                  </button>
                 ) : (
                   <span className="row-badge">{KIND_LABEL[asset.ext] || asset.ext.toUpperCase()}</span>
                 )}
@@ -333,16 +351,20 @@ export default function Library({
                 <img src={asset.previewUrl} alt={asset.name} loading="lazy" draggable={false} />
                 <span className={`badge badge-kind is-${asset.kind}`}>{KIND_LABEL[asset.ext] || asset.ext}</span>
                 {asset.duplicate ? (
-                  <span className="badge badge-warn" title={asset.duplicate.repoRel || asset.duplicate.name}>
+                  <button
+                    type="button"
+                    className="badge badge-warn is-linkable"
+                    title={`${asset.duplicate.name}（点击查看）`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      jumpDuplicate(asset.duplicate!);
+                    }}
+                  >
                     {asset.duplicate.type === 'exact' ? '重复' : '相似'}
-                  </span>
+                  </button>
                 ) : null}
                 <div className="asset-actions" onClick={(e) => e.stopPropagation()}>
                   {renderActions(asset)}
-                </div>
-                <div className="asset-edit-hint">
-                  <Icon name="palette" size={14} />
-                  开始制作
                 </div>
               </div>
               <div className="asset-meta">
@@ -350,11 +372,13 @@ export default function Library({
                   {asset.name}
                 </div>
                 <div className="asset-sub">
-                  <span className="asset-folder" title="文件夹">
+                  <span className="asset-folder" title={asset.folder || UNGROUPED}>
                     <Icon name="folder" size={11} />
-                    {asset.folder || UNGROUPED}
+                    <span className="asset-folder-name">{asset.folder || UNGROUPED}</span>
                   </span>
-                  {asset.width}×{asset.height} · {formatBytes(asset.size)}
+                  <span className="asset-size">
+                    {asset.width}×{asset.height} · {formatBytes(asset.size)}
+                  </span>
                 </div>
               </div>
             </article>

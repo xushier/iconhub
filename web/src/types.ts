@@ -1,5 +1,8 @@
 export type ShapeKey = 'rounded' | 'circle';
 export type Category = 'border-radius' | 'circle' | 'svg';
+export type OutlinePosition = 'inner' | 'center' | 'outer';
+export type SubjectFit = 'contain' | 'fill' | 'cover';
+export type SubjectTint = 'original' | 'tint' | 'invert' | 'knockout';
 
 export interface ShadowSpec {
   enabled: boolean;
@@ -11,22 +14,54 @@ export interface ShadowSpec {
   size: number;
 }
 
+export interface OutlineSpec {
+  enabled: boolean;
+  color: string;
+  width: number;
+  opacity: number;
+  position: OutlinePosition;
+}
+
+export interface InnerGlowSpec {
+  enabled: boolean;
+  color: string;
+  opacity: number;
+  size: number;
+  choke: number;
+}
+
+export interface GlowSpec {
+  enabled: boolean;
+  color: string;
+  blur: number;
+  opacity: number;
+}
+
+/** 背景与主体共用的效果参数 */
+export interface EffectSpec {
+  outline: OutlineSpec;
+  innerGlow: InnerGlowSpec;
+  glow: GlowSpec;
+  shadow: ShadowSpec;
+}
+
 export interface Spec {
   shape: ShapeKey;
-  bg: { type: 'solid' | 'gradient' | 'none'; color: string; color2: string; angle: number; opacity: number };
-  outline: { enabled: boolean; color: string; width: number; opacity: number };
-  innerGlow: { enabled: boolean; color: string; opacity: number; size: number; choke: number };
-  shadow: ShadowSpec;
-  glow: { enabled: boolean; color: string; blur: number; opacity: number };
-  subject: {
+  bg: EffectSpec & {
+    type: 'solid' | 'gradient' | 'none';
+    color: string;
+    color2: string;
+    angle: number;
+    opacity: number;
+  };
+  subject: EffectSpec & {
     x: number;
     y: number;
     scale: number;
     rotation: number;
-    fit: 'contain' | 'cover';
+    fit: SubjectFit;
     opacity: number;
-    shadow: ShadowSpec;
-    tint: 'original' | 'tint' | 'invert';
+    tint: SubjectTint;
     tintColor: string;
   };
 }
