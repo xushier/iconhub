@@ -235,7 +235,7 @@ export default function SettingsModal({
         <Section title="关于" icon="info">
           <div className="about-head">
             <div>
-              <b>HD Icons Studio</b>
+              <b>iCon Studio</b>
               <span>图标生成、压缩与发布工作台</span>
             </div>
             <span className="about-version">v{version}</span>

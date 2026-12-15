@@ -1,5 +1,14 @@
 export const CHANGELOG = [
   {
+    version: '1.0.7',
+    date: '2026-12-15',
+    items: [
+      'Logo 改为紫色纯色底 + 网格图标，标题更名为 iCon Studio，不再显示版本号',
+      '补齐站点 favicon，浏览器标签页可正常显示图标',
+      '顶栏去掉仓库名与分支名，外观模式改为下拉选择，并可自定义主题色',
+    ],
+  },
+  {
     version: '1.0.6',
     date: '2026-12-15',
     items: [

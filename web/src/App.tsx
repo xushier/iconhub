@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api';
 import type { Asset, Bootstrap, OutboxItem, RepoInfo } from './types';
-import { Button, Icon, IconButton, Spinner, Tabs, Toaster, toast } from './ui';
-import { applyAppearance, loadAppearance, saveAppearance, type Appearance } from './theme';
+import { Button, Icon, IconButton, SelectMenu, Spinner, Tabs, Toaster, toast } from './ui';
+import { ACCENTS, applyAppearance, loadAppearance, saveAppearance, type Appearance } from './theme';
 import Library from './components/Library';
 import Editor from './components/Editor';
 import ImportModal from './components/ImportModal';
@@ -19,11 +19,78 @@ type AuthState =
   | { state: 'anon'; defaultCredentials: boolean }
   | { state: 'user'; username: string };
 
-function basename(p: string) {
-  const parts = String(p || '')
-    .split(/[\\/]/)
-    .filter(Boolean);
-  return parts[parts.length - 1] || p;
+/** 顶栏主题色下拉：预设色板 + 自定义取色 */
+function AccentMenu({
+  appearance,
+  onChange,
+}: {
+  appearance: Appearance;
+  onChange: (appearance: Appearance) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    function onPointerDown(event: MouseEvent) {
+      if (!ref.current?.contains(event.target as Node)) setOpen(false);
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') setOpen(false);
+    }
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
+
+  const current = appearance.accent.toLowerCase();
+
+  return (
+    <div className="theme-color" ref={ref}>
+      <button
+        type="button"
+        className={`select-menu-trigger theme-color-trigger ${open ? 'is-open' : ''}`}
+        title="主题色"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        <span className="theme-color-dot" style={{ background: appearance.accent }} />
+        <Icon name="palette" size={14} />
+        <Icon name="chevron" size={12} className="select-menu-caret" />
+      </button>
+      {open ? (
+        <div className="theme-color-pop" role="dialog" aria-label="主题色">
+          <span className="theme-color-title">主题色</span>
+          <div className="theme-swatches">
+            {ACCENTS.map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                title={item.label}
+                aria-label={item.label}
+                className={`theme-swatch ${item.color.toLowerCase() === current ? 'is-active' : ''}`}
+                style={{ background: item.color }}
+                onClick={() => onChange({ ...appearance, accent: item.color })}
+              />
+            ))}
+          </div>
+          <label className="theme-custom">
+            <input
+              type="color"
+              value={appearance.accent}
+              onChange={(event) => onChange({ ...appearance, accent: event.target.value })}
+            />
+            <span>自定义颜色</span>
+            <em>{appearance.accent.toUpperCase()}</em>
+          </label>
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 function mergeAssets(prev: Asset[], incoming: Asset[]) {
@@ -172,9 +239,9 @@ export default function App() {
     return (
       <div className="boot">
         <div className="brand-mark brand-mark-lg">
-          <Icon name="sparkles" size={26} />
+          <Icon name="grid" size={26} strokeWidth={2} />
         </div>
-        <h1 className="boot-title">HD Icons Studio</h1>
+        <h1 className="boot-title">iCon Studio</h1>
         {error ? (
           <div className="boot-error">
             <p>{error}</p>
@@ -223,15 +290,12 @@ export default function App() {
       <header className="topbar">
         <div className="brand">
           <div className="brand-mark">
-            <Icon name="sparkles" size={17} />
+            <Icon name="grid" size={17} strokeWidth={2.1} />
           </div>
           <div className="brand-text">
-            <strong>HD Icons</strong>
+            <strong>iCon</strong>
             <span>Studio</span>
           </div>
-          <span className="brand-version" title="当前版本">
-            v{boot.version}
-          </span>
         </div>
 
         <Tabs
@@ -248,26 +312,18 @@ export default function App() {
         />
 
         <div className="topbar-right">
-          <div className={`repo-chip ${repo?.exists ? 'is-ok' : 'is-warn'}`} title={repo?.path || '尚未配置项目路径'}>
-            <span className="dot" />
-            <span className="repo-name">{repo?.exists ? basename(repo.path) : '未配置项目'}</span>
-            {repo?.exists ? <em>{repoTotal} 个图标</em> : null}
-          </div>
-          {git?.isGit ? (
-            <div className="repo-chip is-ghost" title={git.remote || '本地仓库'}>
-              <Icon name="git" size={13} />
-              <span>{git.branch || 'main'}</span>
-              {git.dirty ? <em className="is-warn-text">未提交</em> : null}
-            </div>
-          ) : null}
           <div className="topbar-actions">
-            <IconButton
-              icon={appearance.mode === 'dark' ? 'sun' : 'moon'}
-              label={appearance.mode === 'dark' ? '切换到亮色模式' : '切换到暗色模式'}
-              onClick={() =>
-                setAppearance((prev) => ({ ...prev, mode: prev.mode === 'dark' ? 'light' : 'dark' }))
-              }
+            <SelectMenu
+              icon={appearance.mode === 'dark' ? 'moon' : 'sun'}
+              title="外观模式"
+              value={appearance.mode}
+              options={[
+                { value: 'dark', label: '暗色' },
+                { value: 'light', label: '亮色' },
+              ]}
+              onChange={(mode) => setAppearance((prev) => ({ ...prev, mode }))}
             />
+            <AccentMenu appearance={appearance} onChange={setAppearance} />
             <Button icon="upload" onClick={() => setImportOpen(true)}>
               导入素材
             </Button>

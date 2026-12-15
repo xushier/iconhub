@@ -38,10 +38,10 @@ export default function Login({
       <form className="login-card" onSubmit={(event) => void submit(event)}>
         <div className="login-brand">
           <div className="brand-mark brand-mark-lg">
-            <Icon name="sparkles" size={26} />
+            <Icon name="grid" size={26} strokeWidth={2} />
           </div>
           <div>
-            <h1>HD Icons Studio</h1>
+            <h1>iCon Studio</h1>
             <p>图标生成与发布工作台</p>
           </div>
         </div>
