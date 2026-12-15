@@ -76,7 +76,7 @@ export const api = {
   bootstrap: () => request<Bootstrap>('/api/bootstrap'),
   assets: () => request<Asset[]>('/api/assets'),
   deleteAsset: (id: string) => request<{ ok: true }>(`/api/assets/${id}`, { method: 'DELETE' }),
-  patchAsset: (id: string, patch: Partial<Pick<Asset, 'name' | 'draft' | 'note' | 'folder'>>) =>
+  patchAsset: (id: string, patch: Partial<Pick<Asset, 'name' | 'draft' | 'note' | 'folder' | 'processed'>>) =>
     request<Asset>(`/api/assets/${id}`, jsonInit('PATCH', patch)),
   suggestName: (assetId: string) =>
     request<{ name: string }>(`/api/names/suggest?assetId=${encodeURIComponent(assetId)}`),

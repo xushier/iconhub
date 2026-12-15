@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Asset, DuplicateRef } from '../types';
 import { api } from '../api';
-import { Button, ConfirmDialog, Icon, IconButton, Modal, Segmented, toast, useDebounced } from '../ui';
+import { Button, ConfirmDialog, Icon, IconButton, Modal, Segmented, SelectMenu, toast, useDebounced } from '../ui';
 import { formatBytes } from '../design';
 
 type KindFilter = 'all' | 'svg' | 'raster';
@@ -9,6 +9,7 @@ type ViewMode = 'grid' | 'compact' | 'list';
 
 const KIND_LABEL: Record<string, string> = { svg: 'SVG', png: 'PNG', jpg: 'JPG', jpeg: 'JPG', webp: 'WEBP' };
 const ALL_FOLDERS = '__all__';
+const PROCESSED = '__processed__';
 const UNGROUPED = '未分组';
 const VIEW_KEY = 'hd-icons-library-view';
 
@@ -21,6 +22,7 @@ export default function Library({
   onDelete,
   onRename,
   onMove,
+  onProcessed,
 }: {
   assets: Asset[];
   stagedCount: number;
@@ -30,6 +32,7 @@ export default function Library({
   onDelete: (asset: Asset) => Promise<void>;
   onRename: (asset: Asset, name: string) => Promise<void>;
   onMove: (asset: Asset, folder: string) => Promise<void>;
+  onProcessed: (asset: Asset, processed: boolean) => Promise<void>;
 }) {
   const [search, setSearch] = useState('');
   const [kind, setKind] = useState<KindFilter>('all');
@@ -63,7 +66,11 @@ export default function Library({
     const q = search.trim().toLowerCase();
     return assets.filter((asset) => {
       if (kind !== 'all' && asset.kind !== kind) return false;
-      if (folder !== ALL_FOLDERS && (asset.folder || UNGROUPED) !== folder) return false;
+      if (folder === PROCESSED) {
+        if (!asset.processed) return false;
+      } else if (folder !== ALL_FOLDERS && (asset.folder || UNGROUPED) !== folder) {
+        return false;
+      }
       if (!q) return true;
       return (
         asset.name.toLowerCase().includes(q) ||
@@ -72,6 +79,25 @@ export default function Library({
       );
     });
   }, [assets, kind, search, folder]);
+
+  const processedCount = assets.filter((a) => a.processed).length;
+  const folderOptions = useMemo(
+    () => [
+      { value: ALL_FOLDERS, label: '全部文件夹', count: assets.length },
+      { value: PROCESSED, label: '已处理', count: processedCount },
+      ...folders.map(([name, count]) => ({ value: name, label: name, count })),
+    ],
+    [assets.length, folders, processedCount],
+  );
+
+  async function toggleProcessed(asset: Asset) {
+    try {
+      await onProcessed(asset, !asset.processed);
+      toast(asset.processed ? `已取消「${asset.name}」的已处理标记` : `已标记「${asset.name}」为已处理`, 'success');
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    }
+  }
 
   const svgCount = assets.filter((a) => a.kind === 'svg').length;
   const rasterCount = assets.length - svgCount;
@@ -171,6 +197,7 @@ export default function Library({
       <>
         <a
           className="asset-action"
+          data-act="download"
           title="下载原文件"
           href={`/api/assets/${asset.id}/file`}
           download={`${asset.name}.${asset.ext}`}
@@ -181,6 +208,7 @@ export default function Library({
         <button
           type="button"
           className="asset-action"
+          data-act="rename"
           title="重命名"
           onClick={(e) => {
             e.stopPropagation();
@@ -191,7 +219,20 @@ export default function Library({
         </button>
         <button
           type="button"
+          className={`asset-action ${asset.processed ? 'is-done' : ''}`}
+          data-act="done"
+          title={asset.processed ? '取消已处理标记' : '标记为已处理'}
+          onClick={(e) => {
+            e.stopPropagation();
+            void toggleProcessed(asset);
+          }}
+        >
+          <Icon name={asset.processed ? 'check' : 'eyeOff'} size={14} />
+        </button>
+        <button
+          type="button"
           className="asset-action"
+          data-act="move"
           title="移动到文件夹"
           onClick={(e) => {
             e.stopPropagation();
@@ -203,6 +244,7 @@ export default function Library({
         <button
           type="button"
           className="asset-action is-danger"
+          data-act="delete"
           title="删除"
           onClick={(e) => {
             e.stopPropagation();
@@ -236,17 +278,13 @@ export default function Library({
             />
             {search ? <IconButton icon="x" label="清空" onClick={() => setSearch('')} /> : null}
           </div>
-          <label className="folder-select" title="按文件夹筛选">
-            <Icon name="folder" size={14} />
-            <select value={folder} onChange={(e) => setFolder(e.target.value)}>
-              <option value={ALL_FOLDERS}>全部文件夹（{assets.length}）</option>
-              {folders.map(([name, count]) => (
-                <option key={name} value={name}>
-                  {name}（{count}）
-                </option>
-              ))}
-            </select>
-          </label>
+          <SelectMenu
+            icon="folder"
+            title="按文件夹筛选"
+            value={folder}
+            options={folderOptions}
+            onChange={setFolder}
+          />
           <Segmented
             value={kind}
             onChange={setKind}
@@ -307,6 +345,7 @@ export default function Library({
               </span>
               <span className="asset-row-size">{formatBytes(asset.size)}</span>
               <span className="asset-row-tag">
+                {asset.processed ? <span className="row-badge is-done">已处理</span> : null}
                 {asset.duplicate ? (
                   <button
                     type="button"
@@ -349,6 +388,7 @@ export default function Library({
                     {asset.duplicate.type === 'exact' ? '重复' : '相似'}
                   </button>
                 ) : null}
+                {asset.processed ? <span className="badge badge-done">已处理</span> : null}
                 <div className="asset-actions" onClick={(e) => e.stopPropagation()}>
                   {renderActions(asset)}
                 </div>

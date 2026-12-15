@@ -306,6 +306,10 @@ export default function App() {
               setAssets((prev) => mergeAssets(prev, [updated]));
               toast(`已移动到「${updated.folder}」`, 'success');
             }}
+            onProcessed={async (asset, processed) => {
+              const updated = await api.patchAsset(asset.id, { processed });
+              setAssets((prev) => mergeAssets(prev, [updated]));
+            }}
           />
         ) : null}
 

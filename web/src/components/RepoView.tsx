@@ -8,6 +8,7 @@ import {
   IconButton,
   Modal,
   Segmented,
+  SelectMenu,
   toast,
 } from '../ui';
 import { formatBytes } from '../design';
@@ -379,17 +380,16 @@ export default function RepoView({
             { value: 'svg', label: '矢量', count: Number(counts.svg || 0) },
           ]}
         />
-        <label className="folder-select" title="按文件夹筛选">
-          <Icon name="folder" size={14} />
-          <select value={folder} onChange={(e) => setFolder(e.target.value)}>
-            <option value={ALL_FOLDERS}>全部文件夹（{data?.files.length || 0}）</option>
-            {folders.map(([name, count]) => (
-              <option key={name} value={name}>
-                {name}（{count}）
-              </option>
-            ))}
-          </select>
-        </label>
+        <SelectMenu
+          icon="folder"
+          title="按文件夹筛选"
+          value={folder}
+          options={[
+            { value: ALL_FOLDERS, label: '全部文件夹', count: data?.files.length || 0 },
+            ...folders.map(([name, count]) => ({ value: name, label: name, count })),
+          ]}
+          onChange={setFolder}
+        />
       </div>
 
       {loading ? (

@@ -1185,6 +1185,17 @@ input[type='checkbox'] {
   left: 5px;
 }
 
+.asset-grid.is-compact .badge-done {
+  right: 5px;
+  bottom: 5px;
+}
+
+/* 紧凑卡片只保留下载 / 标记已处理 / 删除，避免操作按钮挤出卡片 */
+.asset-grid.is-compact .asset-actions [data-act='rename'],
+.asset-grid.is-compact .asset-actions [data-act='move'] {
+  display: none;
+}
+
 .asset-grid.is-compact .asset-actions {
   top: 4px;
   right: 4px;
@@ -1294,6 +1305,27 @@ input[type='checkbox'] {
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
   font-weight: 700;
   backdrop-filter: none;
+}
+
+.badge-done {
+  right: 8px;
+  bottom: 8px;
+  color: #042416;
+  border-color: rgba(52, 211, 153, 0.85);
+  background: #34d399;
+  font-weight: 700;
+  backdrop-filter: none;
+}
+
+.row-badge.is-done {
+  color: #042416;
+  border-color: rgba(52, 211, 153, 0.85);
+  background: #34d399;
+  font-weight: 700;
+}
+
+.asset-action.is-done {
+  color: #34d399;
 }
 
 button.badge,
@@ -2819,39 +2851,16 @@ button.row-badge:hover {
 
 .inspector-foot {
   flex: 0 0 auto;
-  height: 96px;
   padding: 10px 12px;
   border-top: 1px solid var(--line);
   background: var(--panel-2);
   display: grid;
-  align-content: space-between;
-  gap: 6px;
-}
-
-.inspector-foot .btn-primary {
-  width: 100%;
-}
-
-.foot-row {
-  display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 6px;
+  gap: 8px;
 }
 
-.foot-row.is-three {
-  grid-template-columns: repeat(3, 1fr);
-}
-
-.foot-row .btn {
-  height: 27px;
-  padding: 0 8px;
-  font-size: 11px;
-  gap: 4px;
-}
-
-.foot-row .btn .icon {
-  width: 13px;
-  height: 13px;
+.inspector-foot .btn {
+  width: 100%;
 }
 
 @media (max-width: 1180px) {
@@ -3811,44 +3820,113 @@ button.row-badge:hover {
 /* ---------------- 文件夹 / 主题色 / 项目视图 ---------------- */
 
 /* 文件夹很多时用下拉选择，避免铺满整行 */
-.folder-select {
+.select-menu {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.select-menu-trigger {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   height: 32px;
-  padding: 0 6px 0 10px;
+  padding: 0 8px 0 10px;
   border: 1px solid var(--line);
   border-radius: 9px;
   background: var(--input-bg);
   color: var(--text-2);
-  flex: 0 0 auto;
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 0.14s ease;
 }
 
-.folder-select > .icon {
+.select-menu-trigger:hover,
+.select-menu-trigger.is-open {
+  border-color: var(--accent-strong);
+  color: var(--text);
+}
+
+.select-menu-trigger > .icon {
   flex: none;
   color: var(--muted);
 }
 
-.folder-select select {
-  min-width: 0;
-  max-width: 190px;
-  height: 100%;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-  outline: none;
+.select-menu-label {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.folder-select select option {
+.select-menu-caret {
+  transition: transform 0.16s ease;
+}
+
+.select-menu-trigger.is-open .select-menu-caret {
+  transform: rotate(180deg);
+}
+
+.count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--thumb-active);
+  color: var(--text-2);
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.select-menu-pop {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 210px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
   background: var(--panel);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.3);
+}
+
+.select-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.select-menu-item:hover {
+  background: var(--hover);
   color: var(--text);
 }
 
-.folder-select:focus-within {
-  border-color: var(--accent-strong);
+.select-menu-item.is-active {
+  background: var(--thumb-active);
+  color: var(--text);
+}
+
+.select-menu-item-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .folder-chip {

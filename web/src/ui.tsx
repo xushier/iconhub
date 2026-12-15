@@ -242,8 +242,81 @@ export function Segmented<T extends string>({
   );
 }
 
-export function Switch({
-  checked,
+/** 下拉筛选：按钮 + 浮层列表，数量以徽章展示 */
+export function SelectMenu<T extends string>({
+  value,
+  options,
+  onChange,
+  icon,
+  title,
+}: {
+  value: T;
+  options: Array<{ value: T; label: string; count?: number }>;
+  onChange: (value: T) => void;
+  icon?: string;
+  title?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (ref.current && !ref.current.contains(event.target as Node)) setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
+
+  const active = options.find((option) => option.value === value);
+
+  return (
+    <div className="select-menu" ref={ref}>
+      <button
+        type="button"
+        className={`select-menu-trigger ${open ? 'is-open' : ''}`}
+        title={title}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        {icon ? <Icon name={icon} size={14} /> : null}
+        <span className="select-menu-label">{active?.label || '选择'}</span>
+        {active?.count !== undefined ? <span className="count-badge">{active.count}</span> : null}
+        <Icon name="chevron" size={12} className="select-menu-caret" />
+      </button>
+      {open ? (
+        <div className="select-menu-pop" role="listbox">
+          {options.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              role="option"
+              aria-selected={option.value === value}
+              className={`select-menu-item ${option.value === value ? 'is-active' : ''}`}
+              onClick={() => {
+                onChange(option.value);
+                setOpen(false);
+              }}
+            >
+              <span className="select-menu-item-label">{option.label}</span>
+              {option.count !== undefined ? <span className="count-badge">{option.count}</span> : null}
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function Switch({  checked,
   onChange,
   label,
 }: {

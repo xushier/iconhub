@@ -719,14 +719,14 @@ export default function Editor({
     }
   }
 
-  async function saveToOutbox(mode: 'stay' | 'next' | 'svg', override?: { spec: Spec; name: string }) {
-    const source = override || currentRef.current;
+  async function saveToOutbox() {
+    const source = currentRef.current;
     const name = source.name.trim();
     if (!name) {
       toast('请先填写图标名称', 'error');
       return;
     }
-    const targetCategory: Category = mode === 'svg' ? 'svg' : categoryOf(source.spec);
+    const targetCategory: Category = categoryOf(source.spec);
     if (targetCategory === 'svg' && asset.kind !== 'svg') {
       toast('只有 SVG 素材可以收录为矢量图标', 'error');
       return;
@@ -751,23 +751,8 @@ export default function Editor({
         name,
         category: targetCategory,
       });
-      toast(
-        mode === 'svg'
-          ? `已将「${item.name}」收录为矢量图标`
-          : `已加入待发布 · ${CATEGORY_TEXT[targetCategory]}「${item.name}」`,
-        'success',
-      );
+      toast(`已加入待发布 · ${CATEGORY_TEXT[targetCategory]}「${item.name}」`, 'success');
       onSaved();
-      if (mode === 'next') {
-        const index = assets.findIndex((a) => a.id === asset.id);
-        const next = assets[index + 1] || assets.find((a) => a.id !== asset.id);
-        if (next) {
-          await flushDraft();
-          onSelectAsset(next.id);
-        } else {
-          onOpenOutbox();
-        }
-      }
     } catch (err) {
       toast((err as Error).message, 'error');
     } finally {
@@ -796,11 +781,9 @@ export default function Editor({
     }
   }
 
-  /** 底部「反色」：立即在画布上切换反相效果，不写入待发布队列 */
-  function toggleInvert() {
-    const preset = PRESETS.find((item) => item.key === 'invert');
-    if (!preset) return;
-    patchSpec(preset.apply(currentRef.current.spec, asset));
+  /** 无损下载：SVG 素材导出矢量 SVG，位图导出 1024 PNG */
+  function downloadLossless() {
+    void download(asset.kind === 'svg' ? 'svg' : 'png');
   }
 
   const otherAssetsWithName = (nameCheck?.assetsWithName || []).filter((item) => item.id !== asset.id);
@@ -870,7 +853,7 @@ export default function Editor({
           <Button icon="layers" onClick={onOpenOutbox}>
             待发布
           </Button>
-          <Button variant="primary" icon="save" loading={saving} onClick={() => void saveToOutbox('stay')}>
+          <Button variant="primary" icon="save" loading={saving} onClick={() => void saveToOutbox()}>
             加入待发布
           </Button>
         </div>
@@ -1071,7 +1054,7 @@ export default function Editor({
             </Section>
             ) : tab === 'bg' ? (
               <>
-                <Section title="背景" icon="palette">
+                <Section title="颜色" icon="palette">
                   <Segmented
                     full
                     value={current.spec.bg.type}
@@ -1125,7 +1108,7 @@ export default function Editor({
               </>
             ) : (
               <>
-            <Section title="主体" icon="image">
+            <Section title="位置" icon="image">
               <div className="subject-meta">
                 <span>
                   原图 {subject.width}×{subject.height}
@@ -1181,15 +1164,8 @@ export default function Editor({
                 suffix="°"
                 onChange={(rotation) => patchSubject({ rotation })}
               />
-              <SliderField
-                label="主体不透明度"
-                value={current.spec.subject.opacity}
-                min={0}
-                max={1}
-                step={0.01}
-                onChange={(opacity) => patchSubject({ opacity })}
-              />
-              <div className="section-divider" />
+            </Section>
+            <Section title="颜色" icon="palette" defaultOpen={false}>
               <Segmented
                 full
                 value={current.spec.subject.tint}
@@ -1212,6 +1188,14 @@ export default function Editor({
               {current.spec.subject.tint === 'knockout' ? (
                 <p className="field-hint">镂空会用主体轮廓在背景上挖洞，背景需要有颜色才能看到效果。</p>
               ) : null}
+              <SliderField
+                label="不透明度"
+                value={current.spec.subject.opacity}
+                min={0}
+                max={1}
+                step={0.01}
+                onChange={(opacity) => patchSubject({ opacity })}
+              />
             </Section>
             <EffectFields value={current.spec.subject} onChange={patchSubjectFx} />
               </>
@@ -1219,22 +1203,17 @@ export default function Editor({
           </div>
 
           <div className="inspector-foot">
-            <Button variant="primary" size="lg" icon="save" loading={saving} onClick={() => void saveToOutbox('stay')}>
-              加入待发布 · {CATEGORY_TEXT[category]}
+            <Button variant="primary" size="lg" icon="save" loading={saving} onClick={() => void saveToOutbox()}>
+              发布
             </Button>
-            <div className={`foot-row ${asset.kind === 'svg' ? 'is-three' : ''}`}>
-              <Button size="sm" icon="chevron" onClick={() => void saveToOutbox('next')} disabled={saving}>
-                下一个
-              </Button>
-              <Button size="sm" icon="copy" onClick={toggleInvert} disabled={saving}>
-                反色
-              </Button>
-              {asset.kind === 'svg' ? (
-                <Button size="sm" icon="download" onClick={() => void saveToOutbox('svg')} disabled={saving}>
-                  仅 SVG
-                </Button>
-              ) : null}
-            </div>
+            <Button
+              size="lg"
+              icon="download"
+              loading={Boolean(downloading)}
+              onClick={() => void downloadLossless()}
+            >
+              下载
+            </Button>
           </div>
         </aside>
       </div>

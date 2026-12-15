@@ -169,6 +169,7 @@ export function createApi() {
         patch.folder = sanitizeName(req.body.folder) || '未分组';
       }
       if (typeof req.body?.note === 'string') patch.note = req.body.note;
+      if (typeof req.body?.processed === 'boolean') patch.processed = req.body.processed;
       const updated = updateAsset(asset.id, patch);
       res.json(assetPublic(updated));
     }),

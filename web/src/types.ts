@@ -94,6 +94,7 @@ export interface Asset {
   pageTitle: string;
   createdAt: string;
   folder: string;
+  processed?: boolean;
   nameConflict?: string;
   duplicate: DuplicateRef | null;
   note?: string;
