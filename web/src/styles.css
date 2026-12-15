@@ -1288,10 +1288,12 @@ input[type='checkbox'] {
 .badge-warn {
   bottom: 8px;
   left: 8px;
-  color: #ffe08a;
-  border-color: rgba(251, 191, 36, 0.55);
-  background: rgba(28, 21, 4, 0.92);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  color: #211700;
+  border-color: rgba(251, 191, 36, 0.85);
+  background: #fbbf24;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  font-weight: 700;
+  backdrop-filter: none;
 }
 
 button.badge,
@@ -1503,9 +1505,10 @@ button.row-badge:hover {
 }
 
 .row-badge.is-warn {
-  color: #fcd34d;
-  border-color: rgba(251, 191, 36, 0.35);
-  background: rgba(251, 191, 36, 0.08);
+  color: #211700;
+  border-color: rgba(251, 191, 36, 0.85);
+  background: #fbbf24;
+  font-weight: 700;
 }
 
 .asset-row-actions {
@@ -3807,12 +3810,45 @@ button.row-badge:hover {
 
 /* ---------------- 文件夹 / 主题色 / 项目视图 ---------------- */
 
-.folder-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 2px 0 4px;
-  margin-bottom: 16px;
+/* 文件夹很多时用下拉选择，避免铺满整行 */
+.folder-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 6px 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--input-bg);
+  color: var(--text-2);
+  flex: 0 0 auto;
+}
+
+.folder-select > .icon {
+  flex: none;
+  color: var(--muted);
+}
+
+.folder-select select {
+  min-width: 0;
+  max-width: 190px;
+  height: 100%;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  outline: none;
+}
+
+.folder-select select option {
+  background: var(--panel);
+  color: var(--text);
+}
+
+.folder-select:focus-within {
+  border-color: var(--accent-strong);
 }
 
 .folder-chip {
@@ -3967,13 +4003,10 @@ button.row-badge:hover {
 
 .repo-filter {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
   margin-bottom: 14px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.repo-filter::-webkit-scrollbar {
-  display: none;
 }
 
 .repo-grid {
@@ -4178,6 +4211,13 @@ button.row-badge:hover {
 :root[data-theme='light'] .badge {
   color: var(--text-2);
   border-color: rgba(15, 23, 42, 0.08);
+}
+
+:root[data-theme='light'] .badge-warn,
+:root[data-theme='light'] .row-badge.is-warn {
+  color: #2a1d00;
+  border-color: #d97706;
+  background: #fcd34d;
 }
 
 :root[data-theme='light'] .btn {

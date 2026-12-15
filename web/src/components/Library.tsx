@@ -236,6 +236,17 @@ export default function Library({
             />
             {search ? <IconButton icon="x" label="清空" onClick={() => setSearch('')} /> : null}
           </div>
+          <label className="folder-select" title="按文件夹筛选">
+            <Icon name="folder" size={14} />
+            <select value={folder} onChange={(e) => setFolder(e.target.value)}>
+              <option value={ALL_FOLDERS}>全部文件夹（{assets.length}）</option>
+              {folders.map(([name, count]) => (
+                <option key={name} value={name}>
+                  {name}（{count}）
+                </option>
+              ))}
+            </select>
+          </label>
           <Segmented
             value={kind}
             onChange={setKind}
@@ -258,31 +269,6 @@ export default function Library({
             导入素材
           </Button>
         </div>
-      </div>
-
-      <div className="folder-bar">
-        <button
-          type="button"
-          className={`folder-chip ${folder === ALL_FOLDERS ? 'is-active' : ''}`}
-          onClick={() => setFolder(ALL_FOLDERS)}
-        >
-          <Icon name="layers" size={13} />
-          全部
-          <em>{assets.length}</em>
-        </button>
-        {folders.map(([name, count]) => (
-          <button
-            key={name}
-            type="button"
-            className={`folder-chip ${folder === name ? 'is-active' : ''}`}
-            onClick={() => setFolder(name)}
-            title={name}
-          >
-            <Icon name="folder" size={13} />
-            {name}
-            <em>{count}</em>
-          </button>
-        ))}
       </div>
 
       {filtered.length === 0 ? (

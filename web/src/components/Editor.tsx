@@ -111,7 +111,105 @@ type FxPatch = {
   shadow?: Partial<EffectSpec['shadow']>;
 };
 
-/** 背景与主体共用的效果参数：轮廓（内/外/居中）、内发光、外发光、投影 */
+/** 发光：内部与外部共用一组参数，切换位置时把当前数值带过去 */
+function GlowFields({
+  value,
+  onChange,
+}: {
+  value: EffectSpec;
+  onChange: (patch: FxPatch) => void;
+}) {
+  const inner = value.innerGlow;
+  const outer = value.glow;
+  const [pos, setPos] = useState<'inner' | 'outer'>(inner.enabled ? 'inner' : 'outer');
+  const enabled = inner.enabled || outer.enabled;
+
+  useEffect(() => {
+    if (value.innerGlow.enabled) setPos('inner');
+    else if (value.glow.enabled) setPos('outer');
+  }, [value.innerGlow.enabled, value.glow.enabled]);
+
+  function setEnabled(next: boolean) {
+    onChange({
+      innerGlow: { enabled: next && pos === 'inner' },
+      glow: { enabled: next && pos === 'outer' },
+    });
+  }
+
+  function setPosition(position: 'inner' | 'outer') {
+    if (position === pos) return;
+    if (position === 'inner') {
+      onChange({
+        innerGlow: { color: outer.color, opacity: outer.opacity, size: outer.blur, enabled },
+        glow: { enabled: false },
+      });
+    } else {
+      onChange({
+        glow: { color: inner.color, opacity: inner.opacity, blur: inner.size, enabled },
+        innerGlow: { enabled: false },
+      });
+    }
+    setPos(position);
+  }
+
+  return (
+    <Section
+      title="发光"
+      icon="sparkles"
+      defaultOpen={false}
+      actions={<Switch checked={enabled} onChange={setEnabled} />}
+    >
+      <Segmented
+        full
+        value={pos}
+        onChange={setPosition}
+        options={[
+          { value: 'inner' as const, label: '内部' },
+          { value: 'outer' as const, label: '外部' },
+        ]}
+      />
+      <ColorField
+        label="发光颜色"
+        value={pos === 'inner' ? inner.color : outer.color}
+        onChange={(color) =>
+          onChange(pos === 'inner' ? { innerGlow: { color } } : { glow: { color } })
+        }
+      />
+      <SliderField
+        label="大小"
+        value={pos === 'inner' ? inner.size : outer.blur}
+        min={0}
+        max={160}
+        suffix="px"
+        onChange={(size) =>
+          onChange(pos === 'inner' ? { innerGlow: { size } } : { glow: { blur: size } })
+        }
+      />
+      <SliderField
+        label="不透明度"
+        value={pos === 'inner' ? inner.opacity : outer.opacity}
+        min={0}
+        max={1}
+        step={0.01}
+        onChange={(opacity) =>
+          onChange(pos === 'inner' ? { innerGlow: { opacity } } : { glow: { opacity } })
+        }
+      />
+      {pos === 'inner' ? (
+        <NumberField
+          label="阻塞"
+          value={Math.round(inner.choke * 100)}
+          min={0}
+          max={100}
+          suffix="%"
+          onChange={(choke) => onChange({ innerGlow: { choke: choke / 100 } })}
+        />
+      ) : null}
+    </Section>
+  );
+}
+
+/** 背景与主体共用的效果参数：轮廓、发光（内/外）、投影 */
 function EffectFields({
   value,
   onChange,
@@ -122,7 +220,7 @@ function EffectFields({
   return (
     <>
       <Section
-        title="轮廓（描边）"
+        title="轮廓"
         icon="image"
         defaultOpen={false}
         actions={
@@ -167,86 +265,10 @@ function EffectFields({
         </div>
       </Section>
 
-      <Section
-        title="内发光"
-        icon="sparkles"
-        defaultOpen={false}
-        actions={
-          <Switch
-            checked={value.innerGlow.enabled}
-            onChange={(enabled) => onChange({ innerGlow: { enabled } })}
-          />
-        }
-      >
-        <ColorField
-          label="发光颜色"
-          value={value.innerGlow.color}
-          onChange={(color) => onChange({ innerGlow: { color } })}
-        />
-        <SliderField
-          label="不透明度"
-          value={value.innerGlow.opacity}
-          min={0}
-          max={1}
-          step={0.01}
-          onChange={(opacity) => onChange({ innerGlow: { opacity } })}
-        />
-        <div className="field-pair">
-          <NumberField
-            label="大小"
-            value={Math.round(value.innerGlow.size)}
-            min={0}
-            max={160}
-            suffix="px"
-            onChange={(size) => onChange({ innerGlow: { size } })}
-          />
-          <NumberField
-            label="阻塞"
-            value={Math.round(value.innerGlow.choke * 100)}
-            min={0}
-            max={100}
-            suffix="%"
-            onChange={(choke) => onChange({ innerGlow: { choke: choke / 100 } })}
-          />
-        </div>
-      </Section>
+      <GlowFields value={value} onChange={onChange} />
 
       <Section
-        title="外发光"
-        icon="sparkles"
-        defaultOpen={false}
-        actions={
-          <Switch
-            checked={value.glow.enabled}
-            onChange={(enabled) => onChange({ glow: { enabled } })}
-          />
-        }
-      >
-        <ColorField
-          label="发光颜色"
-          value={value.glow.color}
-          onChange={(color) => onChange({ glow: { color } })}
-        />
-        <SliderField
-          label="大小"
-          value={value.glow.blur}
-          min={0}
-          max={160}
-          suffix="px"
-          onChange={(blur) => onChange({ glow: { blur } })}
-        />
-        <SliderField
-          label="不透明度"
-          value={value.glow.opacity}
-          min={0}
-          max={1}
-          step={0.01}
-          onChange={(opacity) => onChange({ glow: { opacity } })}
-        />
-      </Section>
-
-      <Section
-        title="投影（阴影）"
+        title="投影"
         icon="layers"
         defaultOpen={false}
         actions={
