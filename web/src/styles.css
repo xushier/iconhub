@@ -4083,6 +4083,10 @@ button.row-badge:hover {
   font-size: 11px;
 }
 
+.repo-grid.is-compact .asset-sub {
+  display: none;
+}
+
 .repo-grid.is-compact .badge {
   height: 16px;
   padding: 0 5px;
