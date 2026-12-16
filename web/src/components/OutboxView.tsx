@@ -25,6 +25,16 @@ function basename(p?: string) {
   return parts[parts.length - 1] || p;
 }
 
+function formatsOf(item: OutboxItem) {
+  return item.formats?.length ? item.formats : ([item.category === 'svg' ? 'svg' : 'png'] as Array<'png' | 'svg'>);
+}
+
+function formatsText(item: OutboxItem) {
+  return formatsOf(item)
+    .map((f) => f.toUpperCase())
+    .join(' + ');
+}
+
 export default function OutboxView({
   items,
   published,
@@ -128,27 +138,48 @@ export default function OutboxView({
   }
 
   const steps = [
+    { label: '按设置生成 PNG / SVG', ok: true },
     { label: '原图备份到 data/originals', ok: true },
-    { label: '按配置压缩 PNG', ok: true },
-    { label: '写入项目分类目录（累积）', ok: true },
-    { label: '在项目页手动统一推送', ok: false },
+    { label: '压缩并写入项目分类目录', ok: true },
+    { label: '在项目页一键推送（自动更新合图 / README / icons.json）', ok: false },
   ];
 
-  function downloadName(item: OutboxItem) {
-    return `${item.name}.${item.category === 'svg' ? 'svg' : 'png'}`;
+  function downloadName(item: OutboxItem, format: 'png' | 'svg') {
+    return `${item.name}.${format}`;
+  }
+
+  function downloadFile(item: OutboxItem, format: 'png' | 'svg') {
+    const link = document.createElement('a');
+    link.href = format === 'svg' ? item.svgUrl || item.originalUrl : item.pngUrl || item.originalUrl;
+    link.download = downloadName(item, format);
+    link.click();
   }
 
   function renderActions(item: OutboxItem) {
+    const formats = formatsOf(item);
     return (
       <div className="asset-actions" onClick={(e) => e.stopPropagation()}>
-        <a
-          className="asset-action"
-          title="下载"
-          href={item.originalUrl}
-          download={downloadName(item)}
-        >
-          <Icon name="download" size={14} />
-        </a>
+        {formats.includes('png') ? (
+          <button
+            type="button"
+            className="asset-action"
+            title="下载 PNG"
+            onClick={() => downloadFile(item, 'png')}
+          >
+            <Icon name="download" size={14} />
+          </button>
+        ) : null}
+        {formats.includes('svg') ? (
+          <button
+            type="button"
+            className="asset-action"
+            title="下载 SVG"
+            onClick={() => downloadFile(item, 'svg')}
+          >
+            <Icon name="download" size={14} />
+            <span className="asset-action-tag">S</span>
+          </button>
+        ) : null}
         <button type="button" className="asset-action" title="继续编辑" onClick={() => onEdit(item)}>
           <Icon name="palette" size={14} />
         </button>
@@ -248,22 +279,21 @@ export default function OutboxView({
                       <div className="outbox-info">
                         <b>{item.name}</b>
                         <span>
-                          {CATEGORY_TEXT[item.category] || item.category} · {item.sourceKind === 'svg' ? 'SVG 素材' : '位图素材'}
+                          {CATEGORY_TEXT[item.category] || item.category} · {formatsText(item)} ·{' '}
+                          {item.sourceKind === 'svg' ? 'SVG 素材' : '位图素材'}
                         </span>
                       </div>
                       <span className={`chip chip-${item.category}`}>{CATEGORY_TEXT[item.category] || item.category}</span>
                       <span className="outbox-size">{formatBytes(item.originalSize)}</span>
                       <div className="outbox-actions" onClick={(e) => e.stopPropagation()}>
-                        <IconButton
-                          icon="download"
-                          label="下载"
-                          onClick={() => {
-                            const link = document.createElement('a');
-                            link.href = item.originalUrl;
-                            link.download = downloadName(item);
-                            link.click();
-                          }}
-                        />
+                        {formatsOf(item).map((format) => (
+                          <IconButton
+                            key={format}
+                            icon="download"
+                            label={`下载 ${format.toUpperCase()}`}
+                            onClick={() => downloadFile(item, format)}
+                          />
+                        ))}
                         <IconButton icon="palette" label="继续编辑" onClick={() => onEdit(item)} />
                         <IconButton
                           icon="trash"
@@ -302,7 +332,8 @@ export default function OutboxView({
                           {item.name}
                         </div>
                         <div className="asset-sub">
-                          {CATEGORY_TEXT[item.category] || item.category} · {formatBytes(item.originalSize)}
+                          {CATEGORY_TEXT[item.category] || item.category} · {formatsText(item)} ·{' '}
+                          {formatBytes(item.originalSize)}
                         </div>
                       </div>
                     </article>
@@ -331,6 +362,16 @@ export default function OutboxView({
               <b>{ENGINE_TEXT[config.compress.engine] || config.compress.engine}</b>
             </div>
             <div className="stat-row">
+              <span>输出格式</span>
+              <b>
+                {config.output?.format === 'both'
+                  ? 'PNG + SVG'
+                  : config.output?.format === 'svg'
+                    ? '仅 SVG'
+                    : '仅 PNG'}
+              </b>
+            </div>
+            <div className="stat-row">
               <span>项目仓库</span>
               <b title={repo?.path}>{repo?.exists ? basename(repo.path) : '未配置'}</b>
             </div>
@@ -350,7 +391,7 @@ export default function OutboxView({
               发布到项目
             </Button>
             <p className="side-hint">
-              发布会先保留一份原图到 data/originals，再按配置压缩并写入 border-radius / circle / svg 分类目录。文件会累积在项目文件夹，稍后到「项目」页点击「推送全部更改」统一推送。
+              发布会在本地保留原图，按设置生成 PNG / SVG 并写入项目分类目录；随后到「项目」页点「推送全部更改」，会先自动更新合图、README、icons.json 再推送到 GitHub。
             </p>
           </div>
 
@@ -378,7 +419,9 @@ export default function OutboxView({
                 {published.slice(0, 6).map((record, index) => (
                   <li key={`${record.at}-${index}`}>
                     <div>
-                      <b>{record.count} 个图标</b>
+                      <b>
+                        {record.count} 个图标{record.files?.length ? ` · ${record.files.length} 个文件` : ''}
+                      </b>
                       <span>{new Date(record.at).toLocaleString('zh-CN', { hour12: false })}</span>
                     </div>
                     <em>{record.engine}</em>

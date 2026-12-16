@@ -21,6 +21,10 @@ const DEFAULT_CONFIG = {
     engine: 'auto',
     tinypngKey: '',
   },
+  output: {
+    // png：只产出 PNG；both：PNG + SVG 各一份；svg：只产出 SVG
+    format: 'png',
+  },
 };
 
 function isObject(v) {

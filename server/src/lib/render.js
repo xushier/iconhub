@@ -16,15 +16,20 @@ export async function renderComposition({ asset, spec: specInput, size = 1024, u
   const invert = spec.subject.tint === 'invert';
   const subjectPath = await resolveSubject(asset, { tint, invert });
   const buffer = await fsp.readFile(subjectPath);
+  if (!buffer.length) throw new Error('主体图片为空，无法渲染');
   const href = dataUri(buffer);
   const svg = buildCompositionSvg({
     spec,
-    subject: { width: asset.subjectWidth, height: asset.subjectHeight },
+    subject: {
+      width: Math.max(1, asset.subjectWidth || 1024),
+      height: Math.max(1, asset.subjectHeight || 1024),
+    },
     imageHref: href,
     uid,
   });
+  const target = Math.max(1, Math.round(Number(size) || 1024));
   const resvg = new Resvg(svg, {
-    fitTo: { mode: 'width', value: size },
+    fitTo: { mode: 'width', value: target },
     background: 'rgba(0,0,0,0)',
     font: { loadSystemFonts: true },
     logLevel: 'error',

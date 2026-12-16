@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { AppConfig, OutboxItem } from '../types';
+import type { AppConfig, OutboxItem, PublishSummary } from '../types';
 import { api } from '../api';
 import { Button, Icon, Modal, Switch, toast } from '../ui';
 import { formatBytes } from '../design';
@@ -31,18 +31,27 @@ export default function PublishDialog({
   const [dryRun, setDryRun] = useState(false);
   const [status, setStatus] = useState<Status>('idle');
   const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [summary, setSummary] = useState<PublishSummary | null>(null);
   const [error, setError] = useState('');
   const sourceRef = useRef<EventSource | null>(null);
   const consoleRef = useRef<HTMLDivElement>(null);
+  const openedRef = useRef(false);
 
+  // 只在弹窗打开时重置；发布完成后的数据刷新不能清空日志
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      openedRef.current = false;
+      return;
+    }
+    if (openedRef.current) return;
+    openedRef.current = true;
     setEngine(config.compress.engine);
     setDryRun(false);
     setStatus('idle');
     setLogs([]);
+    setSummary(null);
     setError('');
-  }, [open, config]);
+  }, [open, config.compress.engine]);
 
   useEffect(() => {
     return () => {
@@ -68,20 +77,33 @@ export default function PublishDialog({
     if (!items.length) return;
     setStatus('running');
     setLogs([]);
+    setSummary(null);
     setError('');
     try {
       const { jobId } = await api.publish(items.map((item) => item.id), { engine, dryRun });
       const source = new EventSource(api.publishLogs(jobId));
       sourceRef.current = source;
       source.onmessage = (event) => {
-        const data = JSON.parse(event.data) as LogEntry & { done?: boolean; status?: string; error?: string };
+        const data = JSON.parse(event.data) as LogEntry & {
+          done?: boolean;
+          status?: string;
+          error?: string;
+          summary?: PublishSummary | null;
+        };
         if (data.done) {
           source.close();
           sourceRef.current = null;
           setStatus(data.status === 'success' ? 'success' : 'error');
           if (data.error) setError(data.error);
           if (data.status === 'success') {
-            toast(dryRun ? '演练完成，未写入仓库' : '发布完成，图标已写入分类目录', 'success');
+            if (data.summary) setSummary(data.summary);
+            const s = data.summary;
+            toast(
+              dryRun
+                ? `演练完成 · 可写入 ${s?.files ?? items.length} 个文件，未改动项目`
+                : `发布完成 · 写入 ${s?.files ?? items.length} 个文件到项目文件夹`,
+              'success',
+            );
             void onDone();
           }
         } else {
@@ -115,11 +137,15 @@ export default function PublishDialog({
         <>
           <div className="modal-foot-hint">
             {status === 'running' ? '正在发布，请勿关闭窗口…' : null}
-            {status === 'success' ? '发布完成' : null}
+            {status === 'success'
+              ? dryRun
+                ? '演练完成 · 项目未改动'
+                : '已写入项目文件夹，待推送 GitHub'
+              : null}
             {status === 'error' ? '发布中断' : null}
           </div>
           <Button variant="ghost" onClick={requestClose} disabled={status === 'running'}>
-            关闭
+            {status === 'success' ? '完成' : '关闭'}
           </Button>
           <Button
             variant="primary"
@@ -205,6 +231,69 @@ export default function PublishDialog({
           发布会在本地保留一份原图备份，并按配置压缩后写入项目分类目录；不会自动提交或推送。稍后在「项目」页点击「推送全部更改」即可统一推送。
         </div>
       )}
+
+      {status === 'success' && summary ? (
+        <div className="publish-result">
+          <div className="publish-result-head">
+            <Icon name="check" size={15} />
+            {dryRun ? '演练结果（未写入项目）' : '发布结果'}
+          </div>
+          <div className="publish-result-grid">
+            <div>
+              <b>{summary.published}</b>
+              <span>个图标</span>
+            </div>
+            <div>
+              <b>{summary.files}</b>
+              <span>个文件</span>
+            </div>
+            <div>
+              <b>{summary.byFormat.png}</b>
+              <span>PNG</span>
+            </div>
+            <div>
+              <b>{summary.byFormat.svg}</b>
+              <span>SVG</span>
+            </div>
+            {summary.bytesBefore ? (
+              <div>
+                <b>{formatBytes(summary.bytesAfter)}</b>
+                <span>
+                  压缩后 ·{' '}
+                  {summary.bytesAfter <= summary.bytesBefore
+                    ? `-${Math.round((1 - summary.bytesAfter / summary.bytesBefore) * 100)}%`
+                    : `+${Math.round((summary.bytesAfter / summary.bytesBefore - 1) * 100)}%`}
+                </span>
+              </div>
+            ) : null}
+            {summary.repoCounts ? (
+              <div>
+                <b>
+                  {(summary.repoCounts['border-radius'] || 0) +
+                    (summary.repoCounts.circle || 0) +
+                    (summary.repoCounts.svg || 0)}
+                </b>
+                <span>项目内图标总数</span>
+              </div>
+            ) : null}
+          </div>
+          {summary.written.length ? (
+            <div className="publish-written">
+              {summary.written.slice(0, 14).map((file) => (
+                <code key={file}>{file}</code>
+              ))}
+              {summary.written.length > 14 ? (
+                <span className="field-hint">…共 {summary.written.length} 个文件</span>
+              ) : null}
+            </div>
+          ) : null}
+          <p className="field-hint">
+            {dryRun
+              ? '演练只统计体积，没有修改项目文件夹，可以放心调整参数后再次运行。'
+              : '文件已写入本地项目文件夹（项目页现在应该能看到这些图标）。到「项目」页点「推送全部更改」会自动更新合图、README、icons.json 并推送到 GitHub。'}
+          </p>
+        </div>
+      ) : null}
     </Modal>
   );
 }

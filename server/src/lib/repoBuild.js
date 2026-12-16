@@ -41,28 +41,34 @@ function listIcons(root, dirName) {
 }
 
 async function iconThumb(icon, size) {
-  if (icon.ext === '.svg') return renderSvgBuffer(await fsp.readFile(icon.file), size);
+  if (icon.ext === '.svg') {
+    const buffer = await fsp.readFile(icon.file);
+    if (!buffer.length) throw new Error(`SVG 文件为空: ${path.basename(icon.file)}`);
+    return renderSvgBuffer(buffer, size);
+  }
   return sharp(icon.file)
     .resize(size, size, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
     .png()
     .toBuffer();
 }
 
-async function composeSheet(icons, { columns, labels }) {
+async function composeSheet(icons, { columns, labels, onLog }) {
+  if (!icons.length) throw new Error('没有可合成的图标');
+  const cols = Math.max(1, Math.min(columns || 8, icons.length));
   const tile = 168;
   const gap = 16;
   const labelH = labels ? 28 : 0;
   const pad = 22;
   const cellW = tile + gap;
   const cellH = tile + labelH + gap;
-  const rows = Math.ceil(icons.length / columns);
-  const width = pad * 2 + columns * cellW - gap;
-  const height = pad * 2 + rows * cellH - gap;
+  const rows = Math.ceil(icons.length / cols);
+  const width = Math.max(1, pad * 2 + cols * cellW - gap);
+  const height = Math.max(1, pad * 2 + rows * cellH - gap);
 
   let back = '';
   icons.forEach((icon, i) => {
-    const col = i % columns;
-    const row = Math.floor(i / columns);
+    const col = i % cols;
+    const row = Math.floor(i / cols);
     const x = pad + col * cellW;
     const y = pad + row * cellH;
     back += `<rect x="${x}" y="${y}" width="${tile}" height="${tile}" rx="26" fill="#8a94a8" fill-opacity="0.1"/>`;
@@ -80,14 +86,24 @@ async function composeSheet(icons, { columns, labels }) {
   const layers = [];
   for (let i = 0; i < icons.length; i += 1) {
     const icon = icons[i];
-    const col = i % columns;
-    const row = Math.floor(i / columns);
+    const col = i % cols;
+    const row = Math.floor(i / cols);
     const x = pad + col * cellW;
     const y = pad + row * cellH;
-    const thumb = await iconThumb(icon, tile - 40);
+    let thumb;
+    try {
+      thumb = await iconThumb(icon, tile - 40);
+    } catch (err) {
+      log(onLog, 'warn', `  跳过无法渲染的文件 ${path.basename(icon.file)}: ${err.message}`);
+      continue;
+    }
     layers.push({ input: thumb, left: x + 20, top: y + 20 });
   }
-  return sharp(bg).composite(layers).png({ compressionLevel: 9 }).toBuffer();
+  // palette 量化让扁平色块合图体积更小
+  return sharp(bg)
+    .composite(layers)
+    .png({ compressionLevel: 9, palette: true, quality: 92, effort: 8 })
+    .toBuffer();
 }
 
 /** 生成各分类的合图（超大分类自动分页） */
@@ -102,7 +118,7 @@ async function writePreviews(root, { previewDir, columns, labels, onLog }) {
     for (let i = 0; i < icons.length; i += MAX_PER_SHEET) pages.push(icons.slice(i, i + MAX_PER_SHEET));
     for (let p = 0; p < pages.length; p += 1) {
       const fileName = p === 0 ? `${cat}.png` : `${cat}-${p + 1}.png`;
-      const buffer = await composeSheet(pages[p], { columns, labels });
+      const buffer = await composeSheet(pages[p], { columns, labels, onLog });
       const full = path.join(root, previewDir, fileName);
       await fsp.mkdir(path.dirname(full), { recursive: true });
       await fsp.writeFile(full, buffer);
@@ -150,8 +166,34 @@ async function writeReadme(root, { readmeFile, block, onLog }) {
   log(onLog, 'ok', `  README 已更新 · ${readmeFile}`);
 }
 
+/** 生成图标清单 icons.json，供站点或下游脚本读取 */
+async function writeManifest(root, { file = 'icons.json', onLog }) {
+  const cfg = getConfig();
+  const categories = {};
+  let total = 0;
+  for (const cat of ['border-radius', 'circle', 'svg']) {
+    const icons = listIcons(root, cfg.repo.dirs[cat] || cat).map((icon) => ({
+      name: icon.name,
+      file: toPosix(path.relative(root, icon.file)),
+      size: fs.statSync(icon.file).size,
+    }));
+    categories[cat] = icons;
+    total += icons.length;
+  }
+  const manifest = {
+    generatedBy: 'iCon Studio',
+    generatedAt: new Date().toISOString(),
+    total,
+    categories,
+  };
+  const full = path.join(root, file);
+  await fsp.writeFile(full, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+  log(onLog, 'ok', `  icons.json 已更新 · ${total} 个图标`);
+  return { file, total };
+}
+
 /**
- * 内置构建：统计分类、生成合图、更新 README 引用块
+ * 内置构建：统计分类、生成合图、更新 README 引用块与 icons.json
  */
 export async function buildRepo({ onLog } = {}) {
   const cfg = getConfig();
@@ -175,10 +217,12 @@ export async function buildRepo({ onLog } = {}) {
 
   const block = buildReadmeBlock({ counts, sheets, previewsEnabled: true });
   await writeReadme(root, { readmeFile: 'README.md', block, onLog });
+  const manifest = await writeManifest(root, { onLog });
 
   return {
     counts,
     sheets,
+    manifest,
     total: Object.values(counts).reduce((a, b) => a + b, 0),
     durationMs: Date.now() - started,
   };

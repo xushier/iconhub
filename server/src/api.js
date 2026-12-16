@@ -21,7 +21,7 @@ import {
   removeOutboxItem,
   updateAsset,
 } from './lib/store.js';
-import { createOutboxItem, deleteOutboxFiles, outboxWithUrls } from './lib/outbox.js';
+import { createOutboxItem, deleteOutboxFiles, outboxOriginalFiles, outboxWithUrls } from './lib/outbox.js';
 import { renderComposition } from './lib/render.js';
 import { resolveSubject } from './lib/subjects.js';
 import { compressBuffer } from './lib/compress.js';
@@ -381,8 +381,15 @@ export function createApi() {
   api.post(
     '/repo/build',
     wrap(async (req, res) => {
-      const result = await buildRepo();
-      res.json(result);
+      const logs = [];
+      const onLog = (level, text) => logs.push({ level, text });
+      try {
+        const result = await buildRepo({ onLog });
+        await reindexRepo();
+        res.json({ ...result, logs, repo: repoStatus(), git: await gitInfo() });
+      } catch (err) {
+        res.status(500).json({ error: err.message, logs });
+      }
     }),
   );
 
@@ -404,14 +411,62 @@ export function createApi() {
       const cfg = getConfig();
       if (!cfg.repo.path) throw new Error('未配置项目文件夹');
       const logs = [];
-      const result = await gitPushAll(cfg.repo.path, {
-        url: cfg.repo.url,
-        token: cfg.repo.token,
-        proxy: normalizeProxy(cfg.repo.proxyType, cfg.repo.proxy),
-        message: String(req.body?.message || 'chore(icons): update icons'),
-        onLog: (level, text) => logs.push({ level, text }),
+      const onLog = (level, text) => logs.push({ level, text });
+      const skipBuild = req.body?.skipBuild === true;
+      let build = null;
+      const fail = async (message) => {
+        onLog('error', message);
+        try {
+          await reindexRepo();
+        } catch {
+          /* ignore */
+        }
+        res.json({
+          ok: false,
+          error: message,
+          committed: false,
+          pushed: false,
+          changed: 0,
+          logs,
+          build: build ? { total: build.total, sheets: build.sheets.length } : null,
+          repo: repoStatus(),
+          git: await gitInfo(),
+        });
+      };
+      if (!skipBuild) {
+        onLog('info', '推送前自动更新合图、README 与 icons.json…');
+        try {
+          build = await buildRepo({ onLog });
+          onLog('ok', `资源已更新 · ${build.total} 个图标 · ${build.sheets.length} 张合图`);
+        } catch (err) {
+          await fail('构建失败: ' + err.message);
+          return;
+        }
+      }
+      let result;
+      try {
+        result = await gitPushAll(cfg.repo.path, {
+          url: cfg.repo.url,
+          token: cfg.repo.token,
+          proxy: normalizeProxy(cfg.repo.proxyType, cfg.repo.proxy),
+          message: String(req.body?.message || 'chore(icons): update icons'),
+          onLog,
+        });
+      } catch (err) {
+        await fail(err.message);
+        return;
+      }
+      const index = await reindexRepo();
+      onLog('ok', `本地索引已刷新 · 项目现有 ${index.counts['border-radius'] || 0} 个圆角矩形、${index.counts.circle || 0} 个圆形、${index.counts.svg || 0} 个矢量`);
+      res.json({
+        ok: true,
+        ...result,
+        logs,
+        build: build ? { total: build.total, sheets: build.sheets.length } : null,
+        repo: repoStatus(),
+        files: repoFileList('all').files,
+        git: await gitInfo(),
       });
-      res.json({ ...result, logs, git: await gitInfo() });
     }),
   );
 
@@ -482,12 +537,12 @@ export function createApi() {
     wrap(async (req, res) => {
       const item = getOutboxItem(req.params.id);
       if (!item) throw new Error('队列项不存在');
-      const file =
-        item.category === 'svg'
-          ? dataPath(SUBDIRS.originals, 'svg', `${item.name}.svg`)
-          : dataPath(SUBDIRS.originals, item.category, `${item.name}.png`);
-      if (item.category === 'svg') res.set('Content-Type', 'image/svg+xml');
-      res.sendFile(file);
+      const files = outboxOriginalFiles(item);
+      const wanted = String(req.query.format || '');
+      const hit = wanted ? files.find((f) => f.format === wanted) : files[0];
+      if (!hit) throw new Error(`该图标没有 ${wanted.toUpperCase()} 文件`);
+      if (hit.format === 'svg') res.set('Content-Type', 'image/svg+xml');
+      res.sendFile(hit.file);
     }),
   );
 
@@ -611,7 +666,7 @@ export function createApi() {
     const send = (data) => res.write(`data: ${JSON.stringify(data)}\n\n`);
     for (const entry of job.logs) send(entry);
     if (job.status !== 'running') {
-      send({ done: true, status: job.status, error: job.error });
+      send({ done: true, status: job.status, error: job.error, summary: job.summary || null });
       res.end();
       return;
     }

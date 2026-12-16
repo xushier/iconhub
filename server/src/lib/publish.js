@@ -5,7 +5,7 @@ import { getConfig } from '../config.js';
 import { addPublishedRecord, getOutboxItem, updateOutboxItem } from './store.js';
 import { createJob, finishJob, jobLog } from './jobs.js';
 import { compressBuffer } from './compress.js';
-import { prepareRepo } from './repo.js';
+import { prepareRepo, reindexRepo } from './repo.js';
 import { exists, formatBytes } from './util.js';
 
 async function copyTo(src, dest) {
@@ -24,7 +24,11 @@ async function copyTo(src, dest) {
 export function startPublish({ ids = [], options = {} }) {
   const job = createJob('publish', { ids, dryRun: !!options.dryRun });
   const promise = runPublish(job, ids, options)
-    .then((summary) => finishJob(job, 'success'))
+    .then((summary) => {
+      job.summary = summary;
+      finishJob(job, 'success');
+      return summary;
+    })
     .catch((err) => {
       jobLog(job, 'error', err.message);
       finishJob(job, 'error', err.message);
@@ -40,7 +44,7 @@ async function runPublish(job, ids, options) {
   const key = cfg.compress.tinypngKey;
 
   jobLog(job, 'info', `开始处理${dryRun ? '（演练，不写入项目）' : ''} · 压缩方式: ${engine}`);
-  jobLog(job, 'info', '流程：原图备份到 data/originals → 按配置压缩 → 写入项目分类目录；不会自动提交或推送');
+  jobLog(job, 'info', '流程：原图备份到 data/originals → 按配置压缩 → 写入项目分类目录');
 
   const items = ids
     .map((id) => getOutboxItem(id))
@@ -53,85 +57,146 @@ async function runPublish(job, ids, options) {
     if (prepared.cloned) jobLog(job, 'ok', '项目文件夹为空，已根据 GitHub 地址自动克隆');
   }
 
-  const summary = { total: items.length, published: 0, skipped: 0, bytesBefore: 0, bytesAfter: 0 };
+  const summary = {
+    total: items.length,
+    published: 0,
+    skipped: 0,
+    files: 0,
+    byFormat: { png: 0, svg: 0 },
+    bytesBefore: 0,
+    bytesAfter: 0,
+    written: [],
+    repoCounts: null,
+  };
 
   for (const item of items) {
-    const isSvg = item.category === 'svg';
-    const ext = isSvg ? 'svg' : 'png';
-    const source = isSvg
-      ? dataPath(SUBDIRS.originals, 'svg', `${item.name}.svg`)
-      : dataPath(SUBDIRS.originals, item.category, `${item.name}.png`);
-    jobLog(job, 'info', `→ ${item.category}/${item.name}.${ext}`);
-    if (!exists(source)) {
-      jobLog(job, 'error', `源文件缺失: ${source}`);
+    const formats = item.formats || (item.category === 'svg' ? ['svg'] : ['png']);
+    const targets = [];
+    if (formats.includes('png') && item.category !== 'svg') targets.push('png');
+    if (formats.includes('svg')) targets.push('svg');
+    jobLog(job, 'info', `→ ${item.name}（${targets.join(' + ').toUpperCase()}）`);
+    if (!targets.length) {
+      jobLog(job, 'error', '  没有可发布的目标格式');
       summary.skipped += 1;
       continue;
     }
 
-    // 原始文件保留在 data/originals，作为发布前的备份
-    jobLog(job, 'ok', `  原图备份 data/originals/${isSvg ? 'svg' : item.category}/${item.name}.${ext}`);
+    let ok = true;
 
-    let output = source;
-    if (!isSvg) {
-      const buffer = await fsp.readFile(source);
-      summary.bytesBefore += buffer.length;
-      const result = await compressBuffer(buffer, { engine, tinypngKey: key });
-      summary.bytesAfter += result.size;
-      const compressed = dataPath(SUBDIRS.compressed, item.category, `${item.name}.png`);
-      await fsp.mkdir(path.dirname(compressed), { recursive: true });
-      await fsp.writeFile(compressed, result.buffer);
-      output = compressed;
-      const ratio = ((1 - result.size / buffer.length) * 100).toFixed(1);
-      if (result.engine === 'original') {
-        jobLog(job, 'ok', `  无需压缩，保持原图 ${formatBytes(buffer.length)}`);
-      } else {
+    // PNG：压缩后写入形状分类目录
+    if (targets.includes('png')) {
+      const source = dataPath(SUBDIRS.originals, item.category, `${item.name}.png`);
+      if (!exists(source)) {
+        jobLog(job, 'error', `  PNG 源文件缺失: ${source}`);
+        ok = false;
+      } else if (dryRun) {
+        const buffer = await fsp.readFile(source);
+        summary.bytesBefore += buffer.length;
+        const result = await compressBuffer(buffer, { engine, tinypngKey: key });
+        summary.bytesAfter += result.size;
+        summary.byFormat.png += 1;
+        summary.files += 1;
         jobLog(
           job,
-          result.lossless ? 'ok' : 'warn',
-          `  压缩 ${formatBytes(buffer.length)} → ${formatBytes(result.size)} (${result.size <= buffer.length ? '-' : '+'}${Math.abs(Number(ratio)).toFixed(1)}%) · ${result.engine}${result.lossless ? ' · 无损' : ' · 像素有差异'}`,
+          'ok',
+          `  PNG 压缩 ${formatBytes(buffer.length)} → ${formatBytes(result.size)} · ${result.engine}${result.lossless ? ' · 无损' : ''}`,
+        );
+      } else {
+        const dirName = cfg.repo.dirs[item.category];
+        if (!dirName) {
+          jobLog(job, 'warn', `  未配置分类目录映射: ${item.category}`);
+          ok = false;
+        } else {
+          const buffer = await fsp.readFile(source);
+          summary.bytesBefore += buffer.length;
+          const result = await compressBuffer(buffer, { engine, tinypngKey: key });
+          summary.bytesAfter += result.size;
+          const compressed = dataPath(SUBDIRS.compressed, item.category, `${item.name}.png`);
+          await fsp.mkdir(path.dirname(compressed), { recursive: true });
+          await fsp.writeFile(compressed, result.buffer);
+          const finalFile = path.join(repoRoot, dirName, `${item.name}.png`);
+          await copyTo(compressed, finalFile);
+          summary.byFormat.png += 1;
+          summary.files += 1;
+          summary.written.push(`${dirName}/${item.name}.png`);
+          item.compressedSize = result.size;
+          const ratio = ((1 - result.size / buffer.length) * 100).toFixed(1);
+          jobLog(
+            job,
+            result.engine === 'original' ? 'ok' : result.lossless ? 'ok' : 'warn',
+            `  PNG ${formatBytes(buffer.length)} → ${formatBytes(result.size)} (${result.size <= buffer.length ? '-' : '+'}${Math.abs(Number(ratio)).toFixed(1)}%) · ${result.engine}`,
+          );
+          jobLog(job, 'ok', `  写入 ${dirName}/${item.name}.png`);
+        }
+      }
+    }
+
+    // SVG：原样（或合成 SVG）写入矢量目录
+    if (targets.includes('svg')) {
+      const source = dataPath(SUBDIRS.originals, 'svg', `${item.name}.svg`);
+      const dirName = cfg.repo.dirs.svg || 'svg';
+      if (!exists(source)) {
+        jobLog(job, 'error', `  SVG 源文件缺失: ${source}`);
+        ok = false;
+      } else if (dryRun) {
+        summary.byFormat.svg += 1;
+        summary.files += 1;
+        jobLog(job, 'ok', `  SVG ${formatBytes((await fsp.stat(source)).size)} · 演练未写入`);
+      } else {
+        await copyTo(source, path.join(repoRoot, dirName, `${item.name}.svg`));
+        summary.byFormat.svg += 1;
+        summary.files += 1;
+        summary.written.push(`${dirName}/${item.name}.svg`);
+        jobLog(
+          job,
+          'ok',
+          `  写入 ${dirName}/${item.name}.svg · ${formatBytes((await fsp.stat(source)).size)}${item.svgSource === 'original' ? ' · 原始 SVG' : ' · 合成 SVG'}`,
         );
       }
-      if (result.note) jobLog(job, 'warn', `  ${result.note}`);
     }
 
-    const dirName = cfg.repo.dirs[item.category];
-    if (!dirName) {
-      jobLog(job, 'warn', `  未配置分类目录映射: ${item.category}`);
-      summary.skipped += 1;
-      continue;
-    }
-
-    if (dryRun) {
+    if (ok) {
       summary.published += 1;
-      continue;
+      if (!dryRun) {
+        updateOutboxItem(item.id, {
+          status: 'published',
+          publishedAt: new Date().toISOString(),
+          compressedSize: item.compressedSize ?? null,
+          engine,
+        });
+      }
+    } else {
+      summary.skipped += 1;
     }
-
-    const finalFile = path.join(repoRoot, dirName, `${item.name}.${ext}`);
-    await copyTo(output, finalFile);
-    jobLog(job, 'ok', `  写入项目 ${dirName}/${item.name}.${ext}`);
-    summary.published += 1;
-
-    updateOutboxItem(item.id, {
-      status: 'published',
-      publishedAt: new Date().toISOString(),
-      compressedSize: isSvg ? null : (await fsp.stat(output)).size,
-      engine,
-    });
   }
 
   jobLog(
     job,
     'ok',
-    `处理完成 · ${summary.published}/${summary.total} 个图标${summary.skipped ? ` · 跳过 ${summary.skipped}` : ''}` +
+    `处理完成 · ${summary.published}/${summary.total} 个图标 · 写入 ${summary.files} 个文件（PNG ${summary.byFormat.png} · SVG ${summary.byFormat.svg}）` +
+      (summary.skipped ? ` · 跳过 ${summary.skipped}` : '') +
       (summary.bytesBefore ? ` · 压缩 ${formatBytes(summary.bytesBefore)} → ${formatBytes(summary.bytesAfter)}` : ''),
   );
+
   if (!dryRun) {
-    jobLog(job, 'info', '文件已累积在项目文件夹，可随时在「项目」页点击「推送全部更改」统一提交并推送');
+    try {
+      const index = await reindexRepo();
+      summary.repoCounts = index.counts;
+      jobLog(
+        job,
+        'info',
+        `项目现有：圆角矩形 ${index.counts['border-radius'] || 0} · 圆形 ${index.counts.circle || 0} · 矢量 ${index.counts.svg || 0}`,
+      );
+    } catch (err) {
+      jobLog(job, 'warn', `项目索引刷新失败: ${err.message}`);
+    }
+    jobLog(job, 'info', '文件已写入项目文件夹；到「项目」页点「推送全部更改」会重新生成合图、README 与 icons.json 后推送到 GitHub');
     addPublishedRecord({
       at: new Date().toISOString(),
       count: summary.published,
       engine,
-      items: items.map((i) => ({ name: i.name, category: i.category })),
+      files: summary.written,
+      items: items.map((i) => ({ name: i.name, category: i.category, formats: i.formats || ['png'] })),
     });
   }
   return summary;

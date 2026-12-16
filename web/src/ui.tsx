@@ -352,13 +352,58 @@ export function SliderField({
   suffix?: string;
   onChange: (value: number) => void;
 }) {
+  const digits = step >= 1 ? 0 : step >= 0.1 ? 1 : step >= 0.01 ? 2 : 3;
+  const format = (v: number) => String(Number(v.toFixed(digits)));
+  const [text, setText] = useState(() => format(value));
+  const [editing, setEditing] = useState(false);
+
+  useEffect(() => {
+    if (!editing) setText(format(value));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value, editing]);
+
+  const commit = (raw: string) => {
+    const parsed = Number(raw);
+    if (raw.trim() === '' || !Number.isFinite(parsed)) {
+      setText(format(value));
+      return;
+    }
+    const next = Math.min(max, Math.max(min, parsed));
+    onChange(Number(next.toFixed(Math.max(digits, 2))));
+    setText(format(next));
+  };
+
   return (
     <div className="field slider-field">
       <div className="field-head">
         <span>{label}</span>
-        <span className="field-value">
-          {Math.round(value * 100) / 100}
-          {suffix}
+        <span className="field-value is-input">
+          <input
+            type="number"
+            className="slider-number"
+            value={text}
+            min={min}
+            max={max}
+            step={step}
+            inputMode="decimal"
+            onFocus={() => setEditing(true)}
+            onChange={(e) => {
+              const raw = e.target.value;
+              setText(raw);
+              const parsed = Number(raw);
+              if (raw.trim() !== '' && Number.isFinite(parsed)) {
+                onChange(Math.min(max, Math.max(min, parsed)));
+              }
+            }}
+            onBlur={(e) => {
+              setEditing(false);
+              commit(e.target.value);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+            }}
+          />
+          {suffix ? <em>{suffix}</em> : null}
         </span>
       </div>
       <input

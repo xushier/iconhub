@@ -102,10 +102,16 @@ export const api = {
   deleteRepo: (rel: string) =>
     request<{ ok: true }>(`/api/repo/file?rel=${encodeURIComponent(rel)}`, { method: 'DELETE' }),
   buildRepo: () =>
-    request<{ total: number; counts: Record<string, number>; sheets: Array<{ rel: string; count: number }>; durationMs: number }>(
-      '/api/repo/build',
-      { method: 'POST' },
-    ),
+    request<{
+      total: number;
+      counts: Record<string, number>;
+      sheets: Array<{ rel: string; count: number }>;
+      manifest?: { file: string; total: number };
+      durationMs: number;
+      logs: Array<{ level: string; text: string }>;
+      repo: RepoInfo;
+      git: Record<string, unknown>;
+    }>('/api/repo/build', { method: 'POST' }),
   prepareRepo: (pull = true) =>
     request<{
       cloned: boolean;
@@ -115,14 +121,17 @@ export const api = {
       repo: RepoInfo;
       git: Record<string, unknown>;
     }>('/api/repo/prepare', jsonInit('POST', { pull })),
-  pushRepo: (message: string) =>
+  pushRepo: (message: string, options: { skipBuild?: boolean } = {}) =>
     request<{
+      ok?: boolean;
+      error?: string;
       committed: boolean;
       pushed: boolean;
       changed: number;
       logs: Array<{ level: string; text: string }>;
+      build?: { total: number; sheets: number } | null;
       git: Record<string, unknown>;
-    }>('/api/repo/push', jsonInit('POST', { message })),
+    }>('/api/repo/push', jsonInit('POST', { message, ...options })),
   reindex: () => request<RepoInfo>('/api/repo/reindex', { method: 'POST' }),
   checkName: (name: string, category?: string) =>
     request<{
@@ -151,6 +160,7 @@ export const api = {
       id: string;
       status: string;
       error: string;
+      summary?: import('./types').PublishSummary | null;
       logs: Array<{ time: string; level: string; message: string }>;
     }>(`/api/publish/${jobId}`),
   duplicates: () => request<DuplicatesResponse>('/api/duplicates'),

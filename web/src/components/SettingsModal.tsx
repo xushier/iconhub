@@ -198,6 +198,29 @@ export default function SettingsModal({
           </label>
         </Section>
 
+        <Section title="发布格式" icon="layers">
+          <Segmented
+            full
+            value={draft.output?.format || 'png'}
+            onChange={(format) => setDraft((prev) => ({ ...prev, output: { ...prev.output, format } }))}
+            options={[
+              { value: 'png', label: '仅 PNG' },
+              { value: 'both', label: 'PNG + SVG' },
+              { value: 'svg', label: '仅 SVG' },
+            ]}
+          />
+          <p className="field-hint">
+            {draft.output?.format === 'both'
+              ? '加入待发布时同时生成 PNG 与 SVG：PNG 进入圆角矩形/圆形目录，SVG 进入矢量目录。'
+              : draft.output?.format === 'svg'
+                ? '加入待发布时只把 SVG 写入矢量目录（矢量素材保留原始 SVG，位图素材保存为内嵌合成 SVG）。'
+                : '加入待发布时只生成 PNG，写入圆角矩形或圆形目录。'}
+          </p>
+          <p className="field-hint">
+            想同时保留原始矢量素材时选「PNG + SVG」，一份图标会同时产出两种格式。
+          </p>
+        </Section>
+
         <Section title="外观" icon="palette">
           <Segmented
             full

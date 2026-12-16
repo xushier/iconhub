@@ -125,6 +125,8 @@ export interface RepoFilesResponse {
   counts: Record<string, number>;
 }
 
+export type PublishFormat = 'png' | 'both' | 'svg';
+
 export interface OutboxItem {
   id: string;
   assetId: string;
@@ -132,6 +134,9 @@ export interface OutboxItem {
   category: Category;
   shape: ShapeKey;
   spec: Spec;
+  /** 该图标要产出的文件格式 */
+  formats?: Array<'png' | 'svg'>;
+  svgSource?: 'original' | 'composed';
   status: 'staged' | 'published';
   createdAt: string;
   publishedAt?: string;
@@ -141,6 +146,8 @@ export interface OutboxItem {
   sourceKind: 'svg' | 'raster';
   previewUrl: string;
   originalUrl: string;
+  pngUrl?: string;
+  svgUrl?: string;
   subjectPreviewUrl: string;
 }
 
@@ -176,6 +183,7 @@ export interface AppConfig {
     dirs: Record<string, string>;
   };
   compress: { engine: 'auto' | 'local' | 'tinypng' | 'both'; tinypngKey: string };
+  output: { format: PublishFormat };
 }
 
 export interface ChangelogEntry {
@@ -184,11 +192,29 @@ export interface ChangelogEntry {
   items: string[];
 }
 
+export interface PublishSummary {
+  total: number;
+  published: number;
+  skipped: number;
+  files: number;
+  byFormat: { png: number; svg: number };
+  bytesBefore: number;
+  bytesAfter: number;
+  written: string[];
+  repoCounts: Record<string, number> | null;
+}
+
 export interface Bootstrap {
   config: AppConfig;
   assets: Asset[];
   outbox: OutboxItem[];
-  published: Array<{ at: string; count: number; engine: string; items: Array<{ name: string; category: Category }> }>;
+  published: Array<{
+    at: string;
+    count: number;
+    engine: string;
+    files?: string[];
+    items: Array<{ name: string; category: Category; formats?: Array<'png' | 'svg'> }>;
+  }>;
   repo: RepoInfo;
   git: { isGit: boolean; branch: string; remote: string; dirty?: boolean; changedFiles?: number } | null;
   jobs: Array<{ id: string; kind: string; status: string; createdAt: string; logs: number }>;

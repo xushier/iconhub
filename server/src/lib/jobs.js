@@ -39,7 +39,7 @@ export function finishJob(job, status, error = '') {
   job.finishedAt = new Date().toISOString();
   for (const fn of job.listeners) {
     try {
-      fn({ done: true, status, error });
+      fn({ done: true, status, error, summary: job.summary || null });
     } catch {
       /* ignore */
     }
@@ -75,6 +75,7 @@ export function jobPublic(job) {
     finishedAt: job.finishedAt,
     error: job.error,
     meta: job.meta,
+    summary: job.summary || null,
     logs: job.logs,
   };
 }

@@ -8,7 +8,7 @@ import {
   subjectMetrics,
 } from '@shared/compose.js';
 import { SHAPES } from '@shared/shapes.js';
-import type { Asset, Category, EffectSpec, OutboxItem, ShapeKey, Spec } from '../types';
+import type { Asset, AppConfig, Category, EffectSpec, OutboxItem, ShapeKey, Spec } from '../types';
 import { api } from '../api';
 import {
   Button,
@@ -290,6 +290,7 @@ export default function Editor({
   asset,
   assets,
   outbox,
+  config,
   initialItem,
   onBack,
   onSelectAsset,
@@ -300,6 +301,7 @@ export default function Editor({
   asset: Asset;
   assets: Asset[];
   outbox: OutboxItem[];
+  config: AppConfig;
   initialItem: OutboxItem | null;
   onBack: () => void;
   onSelectAsset: (id: string) => void;
@@ -341,6 +343,18 @@ export default function Editor({
     [asset.subjectWidth, asset.subjectHeight],
   );
   const category = categoryOf(current.spec);
+  const outputFormat = config.output?.format || 'png';
+  const outputFormats: Array<'png' | 'svg'> =
+    category === 'svg' || outputFormat === 'svg'
+      ? ['svg']
+      : outputFormat === 'both'
+        ? ['png', 'svg']
+        : ['png'];
+  const outputFormatLabel =
+    outputFormat === 'both' ? 'PNG + SVG' : outputFormat === 'svg' ? '仅 SVG' : '仅 PNG';
+  const publishTargets = outputFormats.map(
+    (format) => `${format === 'svg' ? 'svg' : category}/${current.name || '未命名'}.${format}`,
+  );
   const canUndo = undoRef.current.length > 0;
   const canRedo = redoRef.current.length > 0;
 
@@ -744,7 +758,11 @@ export default function Editor({
         name,
         category: targetCategory,
       });
-      toast(`已加入待发布 · ${CATEGORY_TEXT[targetCategory]}「${item.name}」`, 'success');
+      const formats = item.formats?.length ? item.formats : [item.category === 'svg' ? 'svg' : 'png'];
+      const where = formats
+        .map((format) => `${format === 'svg' ? 'svg' : item.category}/${item.name}.${format}`)
+        .join(' + ');
+      toast(`已加入待发布 · ${where}`, 'success');
       onSaved();
     } catch (err) {
       toast((err as Error).message, 'error');
@@ -991,10 +1009,11 @@ export default function Editor({
               <div className="publish-target">
                 <Icon name="folder" size={13} />
                 <span>发布到</span>
-                <code>
-                  {category}/{current.name || '未命名'}.{category === 'svg' ? 'svg' : 'png'}
-                </code>
+                <code>{publishTargets.join('  +  ')}</code>
               </div>
+              {outputFormats.length > 1 ? (
+                <p className="field-hint">设置里选择了「{outputFormatLabel}」，加入待发布时会同时生成两种文件。</p>
+              ) : null}
             </div>
 
             <div className="inspector-tabs">

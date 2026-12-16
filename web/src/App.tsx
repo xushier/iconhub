@@ -264,6 +264,7 @@ export default function App() {
           asset={editingAsset}
           assets={assets}
           outbox={outbox}
+          config={boot.config}
           initialItem={editingItem}
           onBack={() => {
             setEditing(null);

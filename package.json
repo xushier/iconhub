@@ -1,7 +1,7 @@
 {
   "name": "hd-icons-studio",
   "private": true,
-  "version": "1.0.8",
+  "version": "1.0.9",
   "description": "HD-Icons Studio - 图标生成、压缩与发布工作台",
   "type": "module",
   "workspaces": [

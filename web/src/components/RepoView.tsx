@@ -90,6 +90,14 @@ export default function RepoView({
   const [selectMode, setSelectMode] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [committing, setCommitting] = useState<{ message: string } | null>(null);
+  const [pushLogs, setPushLogs] = useState<Array<{ level: string; text: string }>>([]);
+  const [pushState, setPushState] = useState<'idle' | 'running' | 'done' | 'error'>('idle');
+  const [pushError, setPushError] = useState('');
+  const [buildResult, setBuildResult] = useState<{
+    title: string;
+    logs: Array<{ level: string; text: string }>;
+    error?: string;
+  } | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
     const saved = localStorage.getItem(VIEW_KEY);
     return saved === 'grid' || saved === 'compact' || saved === 'list' ? saved : 'grid';
@@ -128,6 +136,13 @@ export default function RepoView({
   useEffect(() => {
     void load();
   }, [load]);
+
+  // 发布或推送后索引会变化，重新拉取文件列表，避免还看到旧图标
+  useEffect(() => {
+    if (!repo?.exists) return;
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [repo?.index?.updatedAt]);
 
   useEffect(() => {
     setFolder(ALL_FOLDERS);
@@ -275,10 +290,14 @@ export default function RepoView({
     setWorking('build');
     try {
       const res = await api.buildRepo();
-      toast(`构建完成：${res.total} 个图标 · ${res.sheets.length} 张合图 · ${res.durationMs}ms`, 'success');
-      await onChanged();
+      const title = `构建完成 · ${res.total} 个图标 · ${res.sheets.length} 张合图 · ${res.durationMs}ms`;
+      setBuildResult({ title, logs: res.logs || [] });
+      toast(title, 'success');
+      await refreshAll();
     } catch (err) {
-      toast((err as Error).message, 'error');
+      const message = (err as Error).message;
+      setBuildResult({ title: '构建失败', logs: [], error: message });
+      toast(message, 'error');
     } finally {
       setWorking('');
     }
@@ -300,17 +319,30 @@ export default function RepoView({
   async function submitCommit() {
     if (!committing) return;
     setWorking('commit');
+    setPushState('running');
+    setPushLogs([]);
+    setPushError('');
     try {
       const res = await api.pushRepo(committing.message.trim() || 'chore(icons): update icons');
+      setPushLogs(res.logs || []);
+      if (res.ok === false || res.error) {
+        setPushState('error');
+        setPushError(res.error || '推送失败');
+        toast(res.error || '推送失败', 'error');
+        await refreshAll();
+        return;
+      }
+      setPushState('done');
       toast(
         res.changed
-          ? `已提交 ${res.changed} 个变更并推送到 GitHub`
+          ? `已更新合图 / README / icons.json，提交 ${res.changed} 个变更并推送到 GitHub`
           : '没有新的变更，已同步远程状态',
         'success',
       );
-      setCommitting(null);
-      await onChanged();
+      await refreshAll();
     } catch (err) {
+      setPushState('error');
+      setPushError((err as Error).message);
       toast((err as Error).message, 'error');
     } finally {
       setWorking('');
@@ -416,7 +448,12 @@ export default function RepoView({
           <Button
             variant="primary"
             icon="upload"
-            onClick={() => setCommitting({ message: 'chore(icons): update icons' })}
+            onClick={() => {
+              setPushLogs([]);
+              setPushState('idle');
+              setPushError('');
+              setCommitting({ message: 'chore(icons): update icons' });
+            }}
           >
             推送全部更改
           </Button>
@@ -677,16 +714,32 @@ export default function RepoView({
       <Modal
         open={!!committing}
         title="推送全部更改"
-        subtitle="把项目文件夹中的所有变更提交并推送到 GitHub"
-        width={460}
-        onClose={() => setCommitting(null)}
+        subtitle="自动更新合图与 README、重写 icons.json，然后提交并推送到 GitHub"
+        width={560}
+        onClose={() => {
+          if (working === 'commit') return;
+          setCommitting(null);
+          setPushState('idle');
+        }}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setCommitting(null)}>
-              取消
+            <div className="modal-foot-hint">
+              {pushState === 'running' ? '正在构建并推送，请稍候…' : null}
+              {pushState === 'done' ? '已推送完成' : null}
+              {pushState === 'error' ? '推送失败' : null}
+            </div>
+            <Button
+              variant="ghost"
+              disabled={working === 'commit'}
+              onClick={() => {
+                setCommitting(null);
+                setPushState('idle');
+              }}
+            >
+              {pushState === 'done' ? '完成' : '取消'}
             </Button>
             <Button variant="primary" loading={working === 'commit'} onClick={() => void submitCommit()}>
-              推送
+              {pushState === 'done' || pushState === 'error' ? '重新推送' : '推送'}
             </Button>
           </>
         }
@@ -699,8 +752,65 @@ export default function RepoView({
             onChange={(e) => setCommitting((prev) => (prev ? { ...prev, message: e.target.value } : prev))}
             spellCheck={false}
           />
-          <em className="field-hint">会提交并推送图标、README 与合图的全部变更。</em>
         </label>
+        <div className="push-plan">
+          <span>
+            <Icon name="layers" size={13} /> 重新生成三张分类合图并压缩
+          </span>
+          <span>
+            <Icon name="image" size={13} /> 重写 README 图标预览块
+          </span>
+          <span>
+            <Icon name="copy" size={13} /> 生成 icons.json 图标清单
+          </span>
+          <span>
+            <Icon name="git" size={13} /> 提交并推送到 GitHub，完成后自动刷新本地索引
+          </span>
+        </div>
+        {pushLogs.length || pushState !== 'idle' ? (
+          <div className="log-console is-short">
+            {pushLogs.map((entry, index) => (
+              <div key={index} className={`log-line is-${entry.level}`}>
+                <span className="log-message">{entry.text}</span>
+              </div>
+            ))}
+            {pushState === 'running' ? <div className="log-line is-pending">…</div> : null}
+            {pushState === 'done' ? (
+              <div className="log-line is-ok">✓ 已推送到 GitHub，本地项目已是最新</div>
+            ) : null}
+            {pushState === 'error' ? (
+              <div className="log-line is-error">✕ {pushError || '推送失败'}</div>
+            ) : null}
+          </div>
+        ) : null}
+      </Modal>
+
+      <Modal
+        open={!!buildResult}
+        title="重建 README 与合图"
+        subtitle={buildResult?.title}
+        width={560}
+        onClose={() => setBuildResult(null)}
+        footer={
+          <Button variant="primary" onClick={() => setBuildResult(null)}>
+            关闭
+          </Button>
+        }
+      >
+        {buildResult?.error ? (
+          <div className="inline-warning">
+            <Icon name="warning" size={13} /> {buildResult.error}
+          </div>
+        ) : null}
+        {buildResult?.logs.length ? (
+          <div className="log-console is-short">
+            {buildResult.logs.map((entry, index) => (
+              <div key={index} className={`log-line is-${entry.level}`}>
+                <span className="log-message">{entry.text}</span>
+              </div>
+            ))}
+          </div>
+        ) : null}
       </Modal>
 
       <ConfirmDialog

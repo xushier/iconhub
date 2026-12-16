@@ -1,13 +1,31 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import sharp from 'sharp';
 import { SUBDIRS, dataPath } from '../paths.js';
+import { getConfig } from '../config.js';
 import { addOutboxItem, getAsset, getOutbox } from './store.js';
-import { readAssetOriginal, readAssetSubject } from './assets.js';
+import { readAssetOriginal } from './assets.js';
 import { sanitizeName } from './names.js';
 import { renderComposition } from './render.js';
 import { CATEGORY_BY_SHAPE } from '../../../shared/shapes.js';
 import { normalizeSpec } from '../../../shared/compose.js';
 import { uuid } from './util.js';
+
+/** 设置里的发布格式 → 本次要产出的文件列表 */
+export function formatsFromConfig() {
+  const format = getConfig().output?.format || 'png';
+  if (format === 'both') return ['png', 'svg'];
+  if (format === 'svg') return ['svg'];
+  return ['png'];
+}
+
+function svgOriginalPath(name) {
+  return dataPath(SUBDIRS.originals, 'svg', `${name}.svg`);
+}
+
+function pngOriginalPath(category, name) {
+  return dataPath(SUBDIRS.originals, category, `${name}.png`);
+}
 
 export async function createOutboxItem({ assetId, spec: specInput, name, category }) {
   const asset = getAsset(assetId);
@@ -17,7 +35,8 @@ export async function createOutboxItem({ assetId, spec: specInput, name, categor
   if (!safeName) throw new Error('名称不能为空');
   const cat = category || CATEGORY_BY_SHAPE[spec.shape] || 'border-radius';
   if (!['border-radius', 'circle', 'svg'].includes(cat)) throw new Error('未知分类: ' + cat);
-  if (cat === 'svg' && asset.kind !== 'svg') throw new Error('只有 SVG 素材可以加入矢量图库');
+
+  const formats = cat === 'svg' ? ['svg'] : formatsFromConfig();
 
   const duplicated = getOutbox().find(
     (o) => o.name === safeName && o.category === cat && o.status !== 'published',
@@ -32,6 +51,7 @@ export async function createOutboxItem({ assetId, spec: specInput, name, categor
     category: cat,
     shape: spec.shape,
     spec,
+    formats,
     status: 'staged',
     createdAt: new Date().toISOString(),
     originalSize: 0,
@@ -39,28 +59,43 @@ export async function createOutboxItem({ assetId, spec: specInput, name, categor
     sourceKind: asset.kind,
   };
 
-  if (cat === 'svg') {
-    const src = await readAssetOriginal(asset);
-    const dest = dataPath(SUBDIRS.originals, 'svg', `${safeName}.svg`);
+  let composed = null;
+  if (formats.includes('png') || (formats.includes('svg') && asset.kind !== 'svg')) {
+    composed = await renderComposition({ asset, spec, size: 1024, uid: `outbox-${id}` });
+  }
+
+  if (formats.includes('png') && cat !== 'svg') {
+    const dest = pngOriginalPath(cat, safeName);
     await fsp.mkdir(path.dirname(dest), { recursive: true });
-    await fsp.copyFile(src, dest);
-    item.originalSize = (await fsp.stat(dest)).size;
+    await fsp.writeFile(dest, composed.png);
+    item.originalSize = composed.png.length;
+    const previewDest = dataPath(SUBDIRS.previews, `outbox-${id}.png`);
+    await fsp.writeFile(
+      previewDest,
+      await sharp(composed.png)
+        .resize(256, 256, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
+        .png()
+        .toBuffer(),
+    );
+    item.preview = `previews/outbox-${id}.png`;
+  }
+
+  if (formats.includes('svg')) {
+    const dest = svgOriginalPath(safeName);
+    await fsp.mkdir(path.dirname(dest), { recursive: true });
+    if (asset.kind === 'svg') {
+      await fsp.copyFile(await readAssetOriginal(asset), dest);
+      item.svgSource = 'original';
+    } else {
+      await fsp.writeFile(dest, composed.svg, 'utf8');
+      item.svgSource = 'composed';
+    }
+    if (!item.originalSize) item.originalSize = (await fsp.stat(dest)).size;
+  }
+
+  if (!item.preview) {
     const previewDest = dataPath(SUBDIRS.previews, `outbox-${id}.png`);
     await fsp.copyFile(dataPath(SUBDIRS.previews, `${asset.id}.png`), previewDest);
-    item.preview = `previews/outbox-${id}.png`;
-  } else {
-    const { png } = await renderComposition({ asset, spec, size: 1024, uid: `outbox-${id}` });
-    const dest = dataPath(SUBDIRS.originals, cat, `${safeName}.png`);
-    await fsp.mkdir(path.dirname(dest), { recursive: true });
-    await fsp.writeFile(dest, png);
-    item.originalSize = png.length;
-    const previewDest = dataPath(SUBDIRS.previews, `outbox-${id}.png`);
-    const { default: sharp } = await import('sharp');
-    await sharp(png)
-      .resize(256, 256, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
-      .png()
-      .toBuffer()
-      .then((buf) => fsp.writeFile(previewDest, buf));
     item.preview = `previews/outbox-${id}.png`;
   }
 
@@ -70,11 +105,9 @@ export async function createOutboxItem({ assetId, spec: specInput, name, categor
 
 export async function deleteOutboxFiles(item) {
   const files = [];
-  if (item.category === 'svg') {
-    files.push(dataPath(SUBDIRS.originals, 'svg', `${item.name}.svg`));
-  } else {
-    files.push(dataPath(SUBDIRS.originals, item.category, `${item.name}.png`));
-  }
+  const formats = item.formats || (item.category === 'svg' ? ['svg'] : ['png']);
+  if (formats.includes('svg')) files.push(svgOriginalPath(item.name));
+  if (formats.includes('png') && item.category !== 'svg') files.push(pngOriginalPath(item.category, item.name));
   files.push(dataPath(SUBDIRS.compressed, item.category, `${item.name}.png`));
   if (item.preview) files.push(dataPath(item.preview));
   for (const file of files) {
@@ -86,17 +119,29 @@ export async function deleteOutboxFiles(item) {
   }
 }
 
-export async function outboxWithUrls(items) {
-  return items.map((item) => ({
-    ...item,
-    previewUrl: item.preview ? `/api/outbox/${item.id}/preview` : '',
-    originalUrl:
-      item.category === 'svg' ? `/api/outbox/${item.id}/original` : `/api/outbox/${item.id}/original`,
-    subjectPreviewUrl: `/api/assets/${item.assetId}/preview.png`,
-  }));
+export function outboxOriginalFiles(item) {
+  const formats = item.formats || (item.category === 'svg' ? ['svg'] : ['png']);
+  const files = [];
+  if (formats.includes('png') && item.category !== 'svg') {
+    files.push({ format: 'png', file: pngOriginalPath(item.category, item.name) });
+  }
+  if (formats.includes('svg')) {
+    files.push({ format: 'svg', file: svgOriginalPath(item.name) });
+  }
+  return files;
 }
 
-export async function svgPreviewForAsset(asset) {
-  const subject = await readAssetSubject(asset);
-  return subject;
+export async function outboxWithUrls(items) {
+  return items.map((item) => {
+    const files = outboxOriginalFiles(item);
+    return {
+      ...item,
+      formats: item.formats || (item.category === 'svg' ? ['svg'] : ['png']),
+      previewUrl: item.preview ? `/api/outbox/${item.id}/preview` : '',
+      originalUrl: `/api/outbox/${item.id}/original`,
+      pngUrl: files.some((f) => f.format === 'png') ? `/api/outbox/${item.id}/original?format=png` : '',
+      svgUrl: files.some((f) => f.format === 'svg') ? `/api/outbox/${item.id}/original?format=svg` : '',
+      subjectPreviewUrl: `/api/assets/${item.assetId}/preview.png`,
+    };
+  });
 }

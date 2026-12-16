@@ -229,7 +229,7 @@ export default function DuplicatesView({
         <section className="dup-section">
           <div className="section-title">
             <h2>素材库 ↔ 项目文件</h2>
-            <span>左侧是素材库文件，右侧是项目中已存在的同名或疑似同图文件</span>
+            <span>左侧素材库，右侧项目文件；「差异」为感知哈希距离，0 表示完全一致，越小越像</span>
           </div>
           <div className="dup-compare-list">
             {data.repo.map((match) => {
@@ -248,10 +248,25 @@ export default function DuplicatesView({
                     onDelete={() => requestDeleteAsset(match.asset)}
                   />
                   <div className="dup-link">
-                    <span className={`dup-link-chip ${match.type === 'exact' ? 'is-exact' : ''}`}>
-                      {match.type === 'exact' ? '完全一致' : `相似 ${match.distance}`}
+                    <button
+                      type="button"
+                      className="dup-link-btn"
+                      onClick={() => setPreview({ asset: match.asset, repo })}
+                      title="并排查看素材与项目文件"
+                    >
+                      <Icon name="eye" size={13} />
+                      对比
+                    </button>
+                    <span
+                      className={`dup-link-chip ${match.type === 'exact' ? 'is-exact' : ''}`}
+                      title={
+                        match.type === 'exact'
+                          ? '文件内容完全一致'
+                          : `感知哈希差异 ${match.distance}（0 表示完全一致，数字越小越像，≤6 判为相似）`
+                      }
+                    >
+                      {match.type === 'exact' ? '完全一致' : `差异 ${match.distance}`}
                     </span>
-                    <Icon name="copy" size={16} />
                   </div>
                   <RepoTile
                     repo={repo}
@@ -259,21 +274,6 @@ export default function DuplicatesView({
                     onPreview={() => setPreview({ asset: match.asset, repo })}
                     onDelete={() => requestDeleteRepo(repo)}
                   />
-                  <div className="dup-compare-actions">
-                    <Button
-                      size="sm"
-                      icon="eye"
-                      onClick={() => setPreview({ asset: match.asset, repo })}
-                    >
-                      对比预览
-                    </Button>
-                    <Button size="sm" icon="palette" onClick={() => onOpen(match.asset.id)}>
-                      编辑素材
-                    </Button>
-                    <Button size="sm" variant="danger" icon="trash" onClick={() => requestDeleteAsset(match.asset)}>
-                      删除素材
-                    </Button>
-                  </div>
                 </div>
               );
             })}
@@ -322,7 +322,7 @@ export default function DuplicatesView({
         <section className="dup-section">
           <div className="section-title">
             <h2>视觉相似</h2>
-            <span>感知哈希接近，可能是同一图标的不同导出</span>
+            <span>感知哈希差异 ≤6，可能是同一图标的不同导出</span>
           </div>
           <div className="dup-compare-list">
             {data.similar.map((group) => {
@@ -337,8 +337,21 @@ export default function DuplicatesView({
                     onDelete={() => requestDeleteAsset(a)}
                   />
                   <div className="dup-link">
-                    <span className="dup-link-chip">距离 {group.distance}</span>
-                    <Icon name="copy" size={16} />
+                    <button
+                      type="button"
+                      className="dup-link-btn"
+                      onClick={() => setPreview({ asset: a })}
+                      title="查看素材 A 大图"
+                    >
+                      <Icon name="eye" size={13} />
+                      预览 A
+                    </button>
+                    <span
+                      className="dup-link-chip"
+                      title={`感知哈希差异 ${group.distance}（0 表示完全一致，数字越小越像，≤6 判为相似）`}
+                    >
+                      差异 {group.distance}
+                    </span>
                   </div>
                   <AssetTile
                     asset={b}
@@ -347,14 +360,6 @@ export default function DuplicatesView({
                     onOpen={() => onOpen(b.id)}
                     onDelete={() => requestDeleteAsset(b)}
                   />
-                  <div className="dup-compare-actions">
-                    <Button size="sm" icon="eye" onClick={() => setPreview({ asset: a })}>
-                      预览 A
-                    </Button>
-                    <Button size="sm" icon="eye" onClick={() => setPreview({ asset: b })}>
-                      预览 B
-                    </Button>
-                  </div>
                 </div>
               );
             })}

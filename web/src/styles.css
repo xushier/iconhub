@@ -59,10 +59,13 @@ body {
   font-size: 14px;
   line-height: 1.5;
   color: var(--text);
-  background:
+  background-color: var(--bg);
+  background-image:
     radial-gradient(1100px 560px at 12% -12%, rgba(96, 87, 255, 0.18), transparent 60%),
-    radial-gradient(900px 500px at 105% -5%, rgba(34, 211, 238, 0.07), transparent 55%),
-    var(--bg);
+    radial-gradient(900px 500px at 105% -5%, rgba(34, 211, 238, 0.07), transparent 55%);
+  background-repeat: no-repeat, no-repeat;
+  background-size: 100% 100%, 100% 100%;
+  background-attachment: fixed, fixed;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -668,6 +671,50 @@ a {
   padding: 1px 6px;
   border-radius: 5px;
   background: rgba(255, 255, 255, 0.05);
+}
+
+.field-head .field-value.is-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  background: transparent;
+}
+
+.slider-number {
+  width: 58px;
+  padding: 2px 6px;
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+  background: var(--panel-2);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  -moz-appearance: textfield;
+}
+
+.slider-number::-webkit-outer-spin-button,
+.slider-number::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.slider-number:hover {
+  border-color: var(--line);
+}
+
+.slider-number:focus {
+  outline: none;
+  border-color: color-mix(in srgb, var(--accent) 65%, var(--line));
+  background: var(--panel-3);
+  color: var(--text);
+}
+
+.field-head .field-value.is-input em {
+  font-style: normal;
+  color: var(--muted);
 }
 
 input[type='range'] {
@@ -1423,6 +1470,20 @@ button.row-badge:hover {
   background: rgba(248, 113, 113, 0.22);
   border-color: rgba(248, 113, 113, 0.4);
   color: #fca5a5;
+}
+
+.asset-action-tag {
+  position: absolute;
+  right: 1px;
+  bottom: 0;
+  font-size: 7.5px;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: var(--muted);
+}
+
+.asset-action {
+  position: relative;
 }
 
 .asset-meta {
@@ -3495,6 +3556,27 @@ button.row-badge:hover {
   line-height: 1.7;
 }
 
+.log-console.is-short {
+  height: 168px;
+}
+
+.push-plan {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.push-plan span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
 .log-line {
   display: flex;
   gap: 10px;
@@ -3538,6 +3620,72 @@ button.row-badge:hover {
   padding: 11px 13px;
   border: 1px dashed var(--line);
   border-radius: 10px;
+}
+
+.publish-result {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 13px 14px;
+  border: 1px solid color-mix(in srgb, #34d399 38%, var(--line));
+  border-radius: 12px;
+  background: color-mix(in srgb, #34d399 8%, var(--panel-2));
+}
+
+.publish-result-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #6ee7b7;
+}
+
+:root[data-theme='light'] .publish-result-head {
+  color: #047857;
+}
+
+.publish-result-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: 8px;
+}
+
+.publish-result-grid > div {
+  display: grid;
+  gap: 1px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--line-soft);
+}
+
+.publish-result-grid b {
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.publish-result-grid span {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.publish-written {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 92px;
+  overflow: auto;
+}
+
+.publish-written code {
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 10px;
 }
 
 @media (max-width: 720px) {
@@ -3622,7 +3770,7 @@ button.row-badge:hover {
   position: relative;
   display: grid;
   place-items: center;
-  aspect-ratio: 1.3;
+  aspect-ratio: 1.55;
   border-radius: 9px;
   border: 1px solid var(--line-soft);
   background-color: #eef1f7;
@@ -3706,22 +3854,14 @@ button.row-badge:hover {
 
 .dup-compare {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 84px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) 72px minmax(0, 1fr);
   align-items: stretch;
-  gap: 12px;
-  padding: 12px;
+  gap: 10px;
+  padding: 10px;
   border: 1px solid var(--line-soft);
   border-radius: 14px;
   background: var(--panel);
-}
-
-.dup-compare-actions {
-  grid-column: 1 / -1;
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  padding-top: 9px;
-  border-top: 1px dashed var(--line-soft);
+  max-width: 760px;
 }
 
 .dup-link {
@@ -3732,6 +3872,34 @@ button.row-badge:hover {
   gap: 7px;
   color: var(--muted);
   font-size: 10px;
+}
+
+.dup-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: 10.5px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.dup-link-btn:hover {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel-2));
+  color: var(--text);
+}
+
+.dup-link-hint {
+  color: var(--muted);
+  font-size: 9.5px;
+  line-height: 1.35;
+  text-align: center;
+  max-width: 76px;
 }
 
 .dup-link-chip {
@@ -4544,10 +4712,13 @@ button.row-badge:hover {
 }
 
 :root[data-theme='light'] body {
-  background:
+  background-color: var(--bg);
+  background-image:
     radial-gradient(1100px 560px at 12% -12%, rgba(109, 139, 255, 0.16), transparent 60%),
-    radial-gradient(900px 500px at 105% -5%, rgba(34, 211, 238, 0.12), transparent 55%),
-    var(--bg);
+    radial-gradient(900px 500px at 105% -5%, rgba(34, 211, 238, 0.12), transparent 55%);
+  background-repeat: no-repeat, no-repeat;
+  background-size: 100% 100%, 100% 100%;
+  background-attachment: fixed, fixed;
 }
 
 :root[data-theme='light'] .badge {
