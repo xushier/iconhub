@@ -66,6 +66,24 @@ export function listJobs() {
     }));
 }
 
+/** 任务摘要列表（不含日志），可按 kind 前缀过滤，用于页面刷新后恢复任务状态 */
+export function listJobSummaries(kindPrefix = '') {
+  return [...jobs.values()]
+    .filter((job) => !kindPrefix || job.kind.startsWith(kindPrefix))
+    .slice(-30)
+    .reverse()
+    .map((job) => ({
+      id: job.id,
+      kind: job.kind,
+      status: job.status,
+      createdAt: job.createdAt,
+      finishedAt: job.finishedAt,
+      error: job.error,
+      meta: job.meta,
+      summary: job.summary || null,
+    }));
+}
+
 export function jobPublic(job) {
   return {
     id: job.id,

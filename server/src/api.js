@@ -26,7 +26,8 @@ import { renderComposition } from './lib/render.js';
 import { resolveSubject } from './lib/subjects.js';
 import { compressBuffer } from './lib/compress.js';
 import { startPublish } from './lib/publish.js';
-import { getJob, jobPublic, listJobs } from './lib/jobs.js';
+import { getJob, jobPublic, listJobSummaries, listJobs } from './lib/jobs.js';
+import { startRepoTask } from './lib/repoJobs.js';
 import { aboutInfo } from './lib/about.js';
 import {
   deleteRepoFile,
@@ -378,30 +379,50 @@ export function createApi() {
     }),
   );
 
+  // 以下三个接口都改为后台任务：立即返回 jobId，前端通过 /jobs/:id/stream 跟进，
+  // 刷新页面后任务仍在服务端继续执行，可通过 /jobs?kind=repo 恢复状态。
   api.post(
     '/repo/build',
     wrap(async (req, res) => {
-      const logs = [];
-      const onLog = (level, text) => logs.push({ level, text });
-      try {
+      const { job, reused } = startRepoTask('repo-build', async (onLog) => {
+        onLog('info', '开始重建 README、预览合图与 icons.json…');
         const result = await buildRepo({ onLog });
-        await reindexRepo();
-        res.json({ ...result, logs, repo: repoStatus(), git: await gitInfo() });
-      } catch (err) {
-        res.status(500).json({ error: err.message, logs });
-      }
+        const index = await reindexRepo();
+        onLog(
+          'ok',
+          `构建完成 · ${result.total} 个图标 · ${result.sheets.length} 张合图 · ${result.durationMs}ms`,
+        );
+        return {
+          type: 'build',
+          total: result.total,
+          counts: result.counts,
+          sheets: result.sheets.length,
+          manifest: result.manifest || null,
+          durationMs: result.durationMs,
+          indexCounts: index.counts,
+        };
+      });
+      res.json({ jobId: job.id, reused });
     }),
   );
 
   api.post(
     '/repo/prepare',
     wrap(async (req, res) => {
-      const logs = [];
-      const result = await prepareRepo({
-        pull: req.body?.pull !== false,
-        onLog: (level, text) => logs.push({ level, text }),
+      const pull = req.body?.pull !== false;
+      const { job, reused } = startRepoTask('repo-pull', async (onLog) => {
+        onLog('info', pull ? '正在拉取远程更新…' : '正在准备项目文件夹…');
+        const result = await prepareRepo({ pull, onLog });
+        const index = getRepoIndex();
+        return {
+          type: 'pull',
+          cloned: result.cloned,
+          pulled: result.pulled,
+          path: result.path,
+          indexCounts: index.counts || null,
+        };
       });
-      res.json({ ...result, logs, repo: repoStatus(), git: await gitInfo() });
+      res.json({ jobId: job.id, reused });
     }),
   );
 
@@ -410,63 +431,37 @@ export function createApi() {
     wrap(async (req, res) => {
       const cfg = getConfig();
       if (!cfg.repo.path) throw new Error('未配置项目文件夹');
-      const logs = [];
-      const onLog = (level, text) => logs.push({ level, text });
       const skipBuild = req.body?.skipBuild === true;
-      let build = null;
-      const fail = async (message) => {
-        onLog('error', message);
-        try {
-          await reindexRepo();
-        } catch {
-          /* ignore */
-        }
-        res.json({
-          ok: false,
-          error: message,
-          committed: false,
-          pushed: false,
-          changed: 0,
-          logs,
-          build: build ? { total: build.total, sheets: build.sheets.length } : null,
-          repo: repoStatus(),
-          git: await gitInfo(),
-        });
-      };
-      if (!skipBuild) {
-        onLog('info', '推送前自动更新合图、README 与 icons.json…');
-        try {
+      const message = String(req.body?.message || 'chore(icons): update icons');
+      const { job, reused } = startRepoTask('repo-push', async (onLog) => {
+        let build = null;
+        if (!skipBuild) {
+          onLog('info', '推送前自动更新合图、README 与 icons.json…');
           build = await buildRepo({ onLog });
           onLog('ok', `资源已更新 · ${build.total} 个图标 · ${build.sheets.length} 张合图`);
-        } catch (err) {
-          await fail('构建失败: ' + err.message);
-          return;
         }
-      }
-      let result;
-      try {
-        result = await gitPushAll(cfg.repo.path, {
+        const result = await gitPushAll(cfg.repo.path, {
           url: cfg.repo.url,
           token: cfg.repo.token,
           proxy: normalizeProxy(cfg.repo.proxyType, cfg.repo.proxy),
-          message: String(req.body?.message || 'chore(icons): update icons'),
+          message,
           onLog,
         });
-      } catch (err) {
-        await fail(err.message);
-        return;
-      }
-      const index = await reindexRepo();
-      onLog('ok', `本地索引已刷新 · 项目现有 ${index.counts['border-radius'] || 0} 个圆角矩形、${index.counts.circle || 0} 个圆形、${index.counts.svg || 0} 个矢量`);
-      res.json({
-        ok: true,
-        ...result,
-        logs,
-        build: build ? { total: build.total, sheets: build.sheets.length } : null,
-        repo: repoStatus(),
-        files: repoFileList('all').files,
-        git: await gitInfo(),
+        const index = await reindexRepo();
+        onLog(
+          'ok',
+          `本地索引已刷新 · 项目现有 ${index.counts['border-radius'] || 0} 个圆角矩形、${index.counts.circle || 0} 个圆形、${index.counts.svg || 0} 个矢量`,
+        );
+        return {
+          type: 'push',
+          committed: result.committed,
+          pushed: result.pushed,
+          changed: result.changed,
+          build: build ? { total: build.total, sheets: build.sheets.length } : null,
+          indexCounts: index.counts,
+        };
       });
+      res.json({ jobId: job.id, reused });
     }),
   );
 
@@ -651,7 +646,7 @@ export function createApi() {
     }),
   );
 
-  api.get('/publish/:id/stream', (req, res) => {
+  function streamJob(req, res) {
     const job = getJob(req.params.id);
     if (!job) {
       res.status(404).json({ error: '任务不存在' });
@@ -680,14 +675,32 @@ export function createApi() {
       clearInterval(timer);
       job.listeners.delete(listener);
     });
-  });
+  }
+
+  api.get('/publish/:id/stream', streamJob);
 
   api.get(
     '/jobs',
     wrap(async (req, res) => {
-      res.json(listJobs());
+      const kind = String(req.query.kind || '');
+      if (kind) {
+        res.json(listJobSummaries(kind));
+        return;
+      }
+      res.json(listJobSummaries());
     }),
   );
+
+  api.get(
+    '/jobs/:id',
+    wrap(async (req, res) => {
+      const job = getJob(req.params.id);
+      if (!job) throw new Error('任务不存在');
+      res.json(jobPublic(job));
+    }),
+  );
+
+  api.get('/jobs/:id/stream', streamJob);
 
   api.put(
     '/config',

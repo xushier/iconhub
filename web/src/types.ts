@@ -186,6 +186,36 @@ export interface AppConfig {
   output: { format: PublishFormat };
 }
 
+/** 后台任务（拉取 / 重建 / 推送）的结果摘要 */
+export interface RepoTaskSummary {
+  type: 'build' | 'pull' | 'push';
+  total?: number;
+  counts?: Record<string, number>;
+  sheets?: number;
+  durationMs?: number;
+  manifest?: { file: string; total: number } | null;
+  cloned?: boolean;
+  pulled?: boolean;
+  path?: string;
+  committed?: boolean;
+  pushed?: boolean;
+  changed?: number;
+  build?: { total: number; sheets: number } | null;
+  indexCounts?: Record<string, number> | null;
+}
+
+export interface JobInfo {
+  id: string;
+  kind: string;
+  status: 'running' | 'success' | 'error';
+  createdAt: string;
+  finishedAt: string;
+  error: string;
+  meta?: Record<string, unknown>;
+  summary?: RepoTaskSummary | PublishSummary | null;
+  logs?: Array<{ time: string; level: string; message: string }>;
+}
+
 export interface ChangelogEntry {
   version: string;
   date: string;

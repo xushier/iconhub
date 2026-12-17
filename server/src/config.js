@@ -35,6 +35,8 @@ function merge(base, patch) {
   if (!isObject(base) || !isObject(patch)) return patch === undefined ? base : patch;
   const out = { ...base };
   for (const [key, value] of Object.entries(patch)) {
+    // 忽略 null / undefined，避免不完整请求把已有配置覆盖成空值
+    if (value === null || value === undefined) continue;
     out[key] = isObject(value) && isObject(base[key]) ? merge(base[key], value) : value;
   }
   return out;

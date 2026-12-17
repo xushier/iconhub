@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Bootstrap, RepoFile, RepoFilesResponse, RepoInfo } from '../types';
+import type { Bootstrap, JobInfo, RepoFile, RepoFilesResponse, RepoInfo, RepoTaskSummary } from '../types';
 import { api } from '../api';
 import {
   Button,
@@ -25,6 +25,56 @@ const CATEGORY_LABEL: Record<string, string> = {
   svg: '矢量',
   all: '全部',
 };
+
+type TaskLog = { level: string; text: string };
+
+type TaskState = {
+  id: string;
+  kind: string;
+  status: JobInfo['status'];
+  logs: TaskLog[];
+  error: string;
+  summary: RepoTaskSummary | null;
+};
+
+const TASK_TITLE: Record<string, string> = {
+  'repo-pull': '拉取项目更新',
+  'repo-build': '重建 README 与合图',
+  'repo-push': '推送全部更改',
+};
+
+function taskTitle(kind: string) {
+  return TASK_TITLE[kind] || '仓库任务';
+}
+
+function taskDoneText(kind: string, summary: RepoTaskSummary | null) {
+  if (kind === 'repo-build') {
+    return `重建完成 · ${summary?.total ?? 0} 个图标 · ${summary?.sheets ?? 0} 张合图`;
+  }
+  if (kind === 'repo-pull') {
+    return summary?.cloned ? '文件夹为空，已自动克隆项目' : '项目已更新到最新';
+  }
+  if (kind === 'repo-push') {
+    return summary?.changed
+      ? `已更新合图 / README / icons.json，提交 ${summary.changed} 个变更并推送完成`
+      : '没有新的变更，已确认远程为最新';
+  }
+  return '任务执行完成';
+}
+
+function TaskLogs({ logs, running }: { logs: TaskLog[]; running?: boolean }) {
+  if (!logs.length && !running) return null;
+  return (
+    <div className="log-console is-short">
+      {logs.map((entry, index) => (
+        <div key={index} className={`log-line is-${entry.level}`}>
+          <span className="log-message">{entry.text}</span>
+        </div>
+      ))}
+      {running ? <div className="log-line is-pending">…</div> : null}
+    </div>
+  );
+}
 
 /** 缩略图进入视口附近才真正加载，避免一次拉取上百张图 */
 function LazyThumb({ src, alt }: { src: string; alt: string }) {
@@ -90,14 +140,9 @@ export default function RepoView({
   const [selectMode, setSelectMode] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [committing, setCommitting] = useState<{ message: string } | null>(null);
-  const [pushLogs, setPushLogs] = useState<Array<{ level: string; text: string }>>([]);
-  const [pushState, setPushState] = useState<'idle' | 'running' | 'done' | 'error'>('idle');
-  const [pushError, setPushError] = useState('');
-  const [buildResult, setBuildResult] = useState<{
-    title: string;
-    logs: Array<{ level: string; text: string }>;
-    error?: string;
-  } | null>(null);
+  const [task, setTask] = useState<TaskState | null>(null);
+  const [taskModal, setTaskModal] = useState(false);
+  const taskSourceRef = useRef<EventSource | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
     const saved = localStorage.getItem(VIEW_KEY);
     return saved === 'grid' || saved === 'compact' || saved === 'list' ? saved : 'grid';
@@ -136,6 +181,25 @@ export default function RepoView({
   useEffect(() => {
     void load();
   }, [load]);
+
+  // 刷新页面或重新进入项目页时，恢复仍在后台执行的拉取 / 重建 / 推送任务
+  useEffect(() => {
+    let alive = true;
+    api
+      .jobs('repo')
+      .then((list) => {
+        if (!alive) return;
+        const running = list.find((job) => job.status === 'running');
+        if (running) attachTask(running.id, running.kind);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+      taskSourceRef.current?.close();
+      taskSourceRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // 发布或推送后索引会变化，重新拉取文件列表，避免还看到旧图标
   useEffect(() => {
@@ -286,66 +350,112 @@ export default function RepoView({
     }
   }
 
-  async function runBuild() {
-    setWorking('build');
+  function attachTask(jobId: string, kind: string) {
+    taskSourceRef.current?.close();
+    setTask({ id: jobId, kind, status: 'running', logs: [], error: '', summary: null });
+    const source = new EventSource(api.jobStream(jobId));
+    taskSourceRef.current = source;
+    source.onmessage = (event) => {
+      const data = JSON.parse(event.data) as {
+        level?: string;
+        message?: string;
+        done?: boolean;
+        status?: string;
+        error?: string;
+        summary?: RepoTaskSummary | null;
+      };
+      if (data.done) {
+        source.close();
+        taskSourceRef.current = null;
+        const ok = data.status === 'success';
+        setTask((prev) =>
+          prev && prev.id === jobId
+            ? {
+                ...prev,
+                status: ok ? 'success' : 'error',
+                error: data.error || '',
+                summary: data.summary || null,
+              }
+            : prev,
+        );
+        if (ok) {
+          toast(taskDoneText(kind, data.summary || null), 'success');
+          void refreshAll();
+        } else {
+          toast(data.error || '任务执行失败', 'error');
+        }
+        return;
+      }
+      setTask((prev) =>
+        prev && prev.id === jobId
+          ? { ...prev, logs: [...prev.logs, { level: data.level || 'info', text: data.message || '' }] }
+          : prev,
+      );
+    };
+    source.onerror = () => {
+      source.close();
+      taskSourceRef.current = null;
+      void syncTask(jobId);
+    };
+  }
+
+  async function syncTask(jobId: string) {
     try {
-      const res = await api.buildRepo();
-      const title = `构建完成 · ${res.total} 个图标 · ${res.sheets.length} 张合图 · ${res.durationMs}ms`;
-      setBuildResult({ title, logs: res.logs || [] });
-      toast(title, 'success');
-      await refreshAll();
+      const info = await api.jobInfo(jobId);
+      setTask((prev) =>
+        prev && prev.id === jobId
+          ? {
+              ...prev,
+              status: info.status,
+              error: info.error || '',
+              summary: (info.summary as RepoTaskSummary) || null,
+              logs: info.logs?.length
+                ? info.logs.map((entry) => ({ level: entry.level, text: entry.message }))
+                : prev.logs,
+            }
+          : prev,
+      );
+      if (info.status !== 'running') {
+        if (info.status === 'success') {
+          toast(taskDoneText(info.kind, (info.summary as RepoTaskSummary) || null), 'success');
+        } else {
+          toast(info.error || '任务执行失败', 'error');
+        }
+        await refreshAll();
+      }
+    } catch {
+      /* 服务重启后旧任务会丢失，保持现状即可 */
+    }
+  }
+
+  async function runBuild() {
+    try {
+      const { jobId } = await api.startRepoBuild();
+      attachTask(jobId, 'repo-build');
+      setTaskModal(true);
     } catch (err) {
-      const message = (err as Error).message;
-      setBuildResult({ title: '构建失败', logs: [], error: message });
-      toast(message, 'error');
-    } finally {
-      setWorking('');
+      toast((err as Error).message, 'error');
     }
   }
 
   async function pullLatest() {
-    setWorking('pull');
     try {
-      const res = await api.prepareRepo(true);
-      toast(res.cloned ? '文件夹为空，已自动克隆项目' : '项目已更新到最新', 'success');
-      await refreshAll();
+      const { jobId } = await api.startRepoPull(true);
+      attachTask(jobId, 'repo-pull');
     } catch (err) {
       toast((err as Error).message, 'error');
-    } finally {
-      setWorking('');
     }
   }
 
   async function submitCommit() {
     if (!committing) return;
-    setWorking('commit');
-    setPushState('running');
-    setPushLogs([]);
-    setPushError('');
     try {
-      const res = await api.pushRepo(committing.message.trim() || 'chore(icons): update icons');
-      setPushLogs(res.logs || []);
-      if (res.ok === false || res.error) {
-        setPushState('error');
-        setPushError(res.error || '推送失败');
-        toast(res.error || '推送失败', 'error');
-        await refreshAll();
-        return;
-      }
-      setPushState('done');
-      toast(
-        res.changed
-          ? `已更新合图 / README / icons.json，提交 ${res.changed} 个变更并推送到 GitHub`
-          : '没有新的变更，已同步远程状态',
-        'success',
+      const { jobId } = await api.startRepoPush(
+        committing.message.trim() || 'chore(icons): update icons',
       );
-      await refreshAll();
+      attachTask(jobId, 'repo-push');
     } catch (err) {
-      setPushState('error');
-      setPushError((err as Error).message);
       toast((err as Error).message, 'error');
-    } finally {
-      setWorking('');
     }
   }
 
@@ -391,6 +501,9 @@ export default function RepoView({
       </>
     );
   }
+
+  const busy = task?.status === 'running';
+  const busyKind = busy ? task?.kind : '';
 
   if (!repo?.exists) {
     return (
@@ -439,26 +552,53 @@ export default function RepoView({
               { value: 'list' as const, label: '列表', icon: 'list' },
             ]}
           />
-          <Button icon="download" loading={working === 'pull'} onClick={() => void pullLatest()}>
+          <Button
+            icon="download"
+            loading={busyKind === 'repo-pull'}
+            disabled={busy}
+            onClick={() => void pullLatest()}
+          >
             拉取更新
           </Button>
-          <Button icon="layers" loading={working === 'build'} onClick={() => void runBuild()}>
+          <Button
+            icon="layers"
+            loading={busyKind === 'repo-build'}
+            disabled={busy}
+            onClick={() => void runBuild()}
+          >
             重建 README 与合图
           </Button>
           <Button
             variant="primary"
             icon="upload"
-            onClick={() => {
-              setPushLogs([]);
-              setPushState('idle');
-              setPushError('');
-              setCommitting({ message: 'chore(icons): update icons' });
-            }}
+            disabled={busy}
+            onClick={() => setCommitting({ message: 'chore(icons): update icons' })}
           >
             推送全部更改
           </Button>
         </div>
       </div>
+
+      {task ? (
+        <div className={`repo-task is-${task.status}`}>
+          <span className="repo-task-icon">
+            <Icon name={task.status === 'success' ? 'check' : task.status === 'error' ? 'warning' : 'refresh'} size={14} />
+          </span>
+          <div className="repo-task-main">
+            <b>{taskTitle(task.kind)}</b>
+            <span>
+              {task.status === 'running'
+                ? '后台执行中，可刷新或切换页面，任务不会中断'
+                : task.status === 'success'
+                  ? taskDoneText(task.kind, task.summary)
+                  : task.error || '执行失败'}
+            </span>
+          </div>
+          <Button size="sm" onClick={() => setTaskModal(true)}>
+            查看日志
+          </Button>
+        </div>
+      ) : null}
 
       <div className="repo-filter">
         <Segmented
@@ -714,32 +854,32 @@ export default function RepoView({
       <Modal
         open={!!committing}
         title="推送全部更改"
-        subtitle="自动更新合图与 README、重写 icons.json，然后提交并推送到 GitHub"
+        subtitle="后台自动更新合图与 README、重写 icons.json，然后提交并推送到 GitHub"
         width={560}
-        onClose={() => {
-          if (working === 'commit') return;
-          setCommitting(null);
-          setPushState('idle');
-        }}
+        onClose={() => setCommitting(null)}
         footer={
           <>
             <div className="modal-foot-hint">
-              {pushState === 'running' ? '正在构建并推送，请稍候…' : null}
-              {pushState === 'done' ? '已推送完成' : null}
-              {pushState === 'error' ? '推送失败' : null}
+              {task?.kind === 'repo-push' && task.status === 'running'
+                ? '正在后台构建并推送，可关闭此窗口，任务会继续执行'
+                : null}
+              {task?.kind === 'repo-push' && task.status === 'success' ? '已推送完成' : null}
+              {task?.kind === 'repo-push' && task.status === 'error' ? '推送失败' : null}
             </div>
-            <Button
-              variant="ghost"
-              disabled={working === 'commit'}
-              onClick={() => {
-                setCommitting(null);
-                setPushState('idle');
-              }}
-            >
-              {pushState === 'done' ? '完成' : '取消'}
+            <Button variant="ghost" onClick={() => setCommitting(null)}>
+              关闭
             </Button>
-            <Button variant="primary" loading={working === 'commit'} onClick={() => void submitCommit()}>
-              {pushState === 'done' || pushState === 'error' ? '重新推送' : '推送'}
+            <Button
+              variant="primary"
+              loading={busyKind === 'repo-push'}
+              disabled={busy}
+              onClick={() => void submitCommit()}
+            >
+              {busyKind === 'repo-push'
+                ? '推送中…'
+                : task?.kind === 'repo-push' && task.status !== 'running'
+                  ? '重新推送'
+                  : '开始推送'}
             </Button>
           </>
         }
@@ -751,6 +891,7 @@ export default function RepoView({
             value={committing?.message || ''}
             onChange={(e) => setCommitting((prev) => (prev ? { ...prev, message: e.target.value } : prev))}
             spellCheck={false}
+            disabled={busy}
           />
         </label>
         <div className="push-plan">
@@ -767,50 +908,59 @@ export default function RepoView({
             <Icon name="git" size={13} /> 提交并推送到 GitHub，完成后自动刷新本地索引
           </span>
         </div>
-        {pushLogs.length || pushState !== 'idle' ? (
-          <div className="log-console is-short">
-            {pushLogs.map((entry, index) => (
-              <div key={index} className={`log-line is-${entry.level}`}>
-                <span className="log-message">{entry.text}</span>
-              </div>
-            ))}
-            {pushState === 'running' ? <div className="log-line is-pending">…</div> : null}
-            {pushState === 'done' ? (
-              <div className="log-line is-ok">✓ 已推送到 GitHub，本地项目已是最新</div>
-            ) : null}
-            {pushState === 'error' ? (
-              <div className="log-line is-error">✕ {pushError || '推送失败'}</div>
-            ) : null}
+        {task?.kind === 'repo-push' ? <TaskLogs logs={task.logs} running={task.status === 'running'} /> : null}
+        {task?.kind === 'repo-push' && task.status === 'error' ? (
+          <div className="inline-warning">
+            <Icon name="warning" size={13} /> {task.error || '推送失败'}
           </div>
+        ) : null}
+        {task?.kind === 'repo-push' && task.status === 'success' ? (
+          <div className="log-line is-ok">✓ 已推送到 GitHub，本地项目已是最新</div>
         ) : null}
       </Modal>
 
       <Modal
-        open={!!buildResult}
-        title="重建 README 与合图"
-        subtitle={buildResult?.title}
-        width={560}
-        onClose={() => setBuildResult(null)}
+        open={taskModal}
+        title={task ? taskTitle(task.kind) : '任务日志'}
+        subtitle={
+          !task
+            ? ''
+            : task.status === 'running'
+              ? '后台执行中，可刷新或关闭页面，任务会继续执行'
+              : task.status === 'success'
+                ? taskDoneText(task.kind, task.summary)
+                : task.error || '执行失败'
+        }
+        width={620}
+        onClose={() => setTaskModal(false)}
         footer={
-          <Button variant="primary" onClick={() => setBuildResult(null)}>
+          <Button variant="primary" onClick={() => setTaskModal(false)}>
             关闭
           </Button>
         }
       >
-        {buildResult?.error ? (
+        {task?.status === 'success' && task.kind === 'repo-build' && task.summary ? (
+          <div className="publish-result-grid">
+            <div>
+              <b>{task.summary.total ?? 0}</b>
+              <span>个图标</span>
+            </div>
+            <div>
+              <b>{task.summary.sheets ?? 0}</b>
+              <span>张合图</span>
+            </div>
+            <div>
+              <b>{task.summary.durationMs ?? 0}ms</b>
+              <span>耗时</span>
+            </div>
+          </div>
+        ) : null}
+        {task?.status === 'error' ? (
           <div className="inline-warning">
-            <Icon name="warning" size={13} /> {buildResult.error}
+            <Icon name="warning" size={13} /> {task.error || '执行失败'}
           </div>
         ) : null}
-        {buildResult?.logs.length ? (
-          <div className="log-console is-short">
-            {buildResult.logs.map((entry, index) => (
-              <div key={index} className={`log-line is-${entry.level}`}>
-                <span className="log-message">{entry.text}</span>
-              </div>
-            ))}
-          </div>
-        ) : null}
+        <TaskLogs logs={task?.logs || []} running={task?.status === 'running'} />
       </Modal>
 
       <ConfirmDialog

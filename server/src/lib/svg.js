@@ -2,7 +2,13 @@ import { Resvg } from '@resvg/resvg-js';
 import sharp from 'sharp';
 
 const DEFAULT_SIZE = 1024;
+const MAX_CANVAS = 16384;
+const MIN_VIEWBOX = 0.01;
 const UNIT_SCALE = { px: 1, pt: 96 / 72, pc: 16, mm: 96 / 25.4, cm: 96 / 2.54, in: 96 };
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
 
 export function looksLikeSvg(buffer, filename = '') {
   if (/\.svg$/i.test(filename)) return true;
@@ -23,7 +29,8 @@ function parseLength(value) {
 }
 
 function round(value) {
-  return Math.round(value * 1000) / 1000;
+  const out = Math.round(Number(value) * 1000) / 1000;
+  return Number.isFinite(out) ? out : 0;
 }
 
 function parseViewBox(value) {
@@ -56,15 +63,21 @@ function ensureCanvas(svg) {
   if (!height) height = box?.height || 0;
   if (!width) width = DEFAULT_SIZE;
   if (!height) height = DEFAULT_SIZE;
+  width = clamp(width, 1, MAX_CANVAS);
+  height = clamp(height, 1, MAX_CANVAS);
 
   const nextBox = box || { x: 0, y: 0, width, height };
+  const bx = round(clamp(nextBox.x, -1e7, 1e7));
+  const by = round(clamp(nextBox.y, -1e7, 1e7));
+  const bw = round(clamp(nextBox.width, MIN_VIEWBOX, 1e7));
+  const bh = round(clamp(nextBox.height, MIN_VIEWBOX, 1e7));
   const nextAttrs = attrs
     .replace(/\s+width\s*=\s*("[^"]*"|'[^']*')/gi, '')
     .replace(/\s+height\s*=\s*("[^"]*"|'[^']*')/gi, '')
     .replace(/\s+viewBox\s*=\s*("[^"]*"|'[^']*')/gi, '');
   const opening =
     `<svg${nextAttrs} width="${round(width)}" height="${round(height)}"` +
-    ` viewBox="${round(nextBox.x)} ${round(nextBox.y)} ${round(nextBox.width)} ${round(nextBox.height)}">`;
+    ` viewBox="${bx} ${by} ${bw} ${bh}">`;
   return svg.replace(match[0], () => opening);
 }
 
@@ -104,33 +117,45 @@ export function svgIntrinsicSize(svgText) {
   }
   if (!width) width = DEFAULT_SIZE;
   if (!height) height = DEFAULT_SIZE;
-  return { width, height };
+  return { width: clamp(width, 1, MAX_CANVAS), height: clamp(height, 1, MAX_CANVAS) };
 }
 
-/** 将 SVG 文本渲染为 PNG（透明背景），maxSide 为最长边像素 */
+/**
+ * 将 SVG 文本渲染为 PNG（透明背景），maxSide 为最长边像素。
+ * 优先走 sharp（librsvg），只有它失败时才用 resvg 兜底：
+ * resvg 遇到异常几何会直接 abort 整个进程，无法被 JS 捕获。
+ */
 export async function renderSvgBuffer(input, maxSide = 2048) {
   const svg = prepareSvg(Buffer.isBuffer(input) ? input.toString('utf8') : input);
+  if (!/<svg[\s>]/i.test(svg)) throw new Error('不是有效的 SVG');
   const size = svgIntrinsicSize(svg);
-  const target = Math.max(1, Math.round(Number(maxSide) || 1));
-  const mode = size.width >= size.height ? 'width' : 'height';
+  const target = clamp(Math.round(Number(maxSide) || 1024), 1, 8192);
   try {
-    const resvg = new Resvg(svg, {
-      fitTo: { mode, value: target },
-      background: 'rgba(0,0,0,0)',
-      font: { loadSystemFonts: true },
-      logLevel: 'error',
-    });
-    const png = Buffer.from(resvg.render().asPng());
-    // 尺寸异常时兜底
+    const longest = Math.max(size.width, size.height, 1);
+    const density = clamp(Math.ceil((96 * target) / longest), 1, 4800);
+    const png = await sharp(Buffer.from(svg), { density })
+      .resize({ width: target, height: target, fit: 'inside', background: { r: 0, g: 0, b: 0, alpha: 0 } })
+      .png()
+      .toBuffer();
     const meta = await sharp(png).metadata();
     if (!meta.width || !meta.height) throw new Error('空图像');
     return png;
   } catch (err) {
-    const density = Math.max(72, Math.round((72 * target) / Math.max(size.width, size.height, 1)));
-    return sharp(Buffer.from(svg), { density })
-      .resize({ width: target, height: target, fit: 'inside' })
-      .png()
-      .toBuffer();
+    const mode = size.width >= size.height ? 'width' : 'height';
+    try {
+      const resvg = new Resvg(svg, {
+        fitTo: { mode, value: target },
+        background: 'rgba(0,0,0,0)',
+        font: { loadSystemFonts: true },
+        logLevel: 'error',
+      });
+      const png = Buffer.from(resvg.render().asPng());
+      const meta = await sharp(png).metadata();
+      if (!meta.width || !meta.height) throw new Error('空图像');
+      return png;
+    } catch (fallbackError) {
+      throw new Error(`SVG 渲染失败: ${fallbackError.message || err.message}`);
+    }
   }
 }
 

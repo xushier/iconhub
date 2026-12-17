@@ -101,37 +101,18 @@ export const api = {
     request<{ rel: string; base: string; category: string }>('/api/repo/move', jsonInit('POST', { rel, category })),
   deleteRepo: (rel: string) =>
     request<{ ok: true }>(`/api/repo/file?rel=${encodeURIComponent(rel)}`, { method: 'DELETE' }),
-  buildRepo: () =>
-    request<{
-      total: number;
-      counts: Record<string, number>;
-      sheets: Array<{ rel: string; count: number }>;
-      manifest?: { file: string; total: number };
-      durationMs: number;
-      logs: Array<{ level: string; text: string }>;
-      repo: RepoInfo;
-      git: Record<string, unknown>;
-    }>('/api/repo/build', { method: 'POST' }),
-  prepareRepo: (pull = true) =>
-    request<{
-      cloned: boolean;
-      pulled: boolean;
-      path: string;
-      logs: Array<{ level: string; text: string }>;
-      repo: RepoInfo;
-      git: Record<string, unknown>;
-    }>('/api/repo/prepare', jsonInit('POST', { pull })),
-  pushRepo: (message: string, options: { skipBuild?: boolean } = {}) =>
-    request<{
-      ok?: boolean;
-      error?: string;
-      committed: boolean;
-      pushed: boolean;
-      changed: number;
-      logs: Array<{ level: string; text: string }>;
-      build?: { total: number; sheets: number } | null;
-      git: Record<string, unknown>;
-    }>('/api/repo/push', jsonInit('POST', { message, ...options })),
+  startRepoBuild: () =>
+    request<{ jobId: string; reused: boolean }>('/api/repo/build', { method: 'POST' }),
+  startRepoPull: (pull = true) =>
+    request<{ jobId: string; reused: boolean }>('/api/repo/prepare', jsonInit('POST', { pull })),
+  startRepoPush: (message: string, options: { skipBuild?: boolean } = {}) =>
+    request<{ jobId: string; reused: boolean }>('/api/repo/push', jsonInit('POST', { message, ...options })),
+  jobs: (kind = '') =>
+    request<import('./types').JobInfo[]>(
+      `/api/jobs${kind ? `?kind=${encodeURIComponent(kind)}` : ''}`,
+    ),
+  jobInfo: (jobId: string) => request<import('./types').JobInfo>(`/api/jobs/${jobId}`),
+  jobStream: (jobId: string) => `/api/jobs/${jobId}/stream`,
   reindex: () => request<RepoInfo>('/api/repo/reindex', { method: 'POST' }),
   checkName: (name: string, category?: string) =>
     request<{
