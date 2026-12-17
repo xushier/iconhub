@@ -24,10 +24,11 @@ ENV NODE_ENV=production \
     REPO_PATH=/repo \
     GIT_SSH_COMMAND="ssh -o StrictHostKeyChecking=accept-new"
 
-# git 用于提交/推送；python3 + pillow 仅在「外部脚本」构建模式下需要；fonts-noto-cjk 供内置合图渲染中文标签
+# git 用于提交/推送；python3 + pillow 仅在「外部脚本」构建模式下需要；
+# fontconfig + fonts-noto-cjk 供内置合图与 SVG 文本渲染使用
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      git python3 python3-pip ca-certificates openssh-client fonts-noto-cjk tini \
+      git python3 python3-pip ca-certificates openssh-client fontconfig fonts-noto-cjk tini \
  && pip3 install --no-cache-dir --break-system-packages pillow \
  && rm -rf /var/lib/apt/lists/* \
  && git config --global --add safe.directory '*'

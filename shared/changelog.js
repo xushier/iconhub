@@ -1,5 +1,17 @@
 export const CHANGELOG = [
   {
+    version: '1.0.11',
+    date: '2026-12-17',
+    items: [
+      '素材库紧凑视图恢复「重命名」按钮，下载、重命名、已处理与删除四个操作可直接在卡片上完成',
+      '预览合图合并为单张 docs/preview/icons.png：图标缩至 64px、每行最多 20 个，分类之间自动留白分隔',
+      '合图改为纯白背景 + 浅色格子描边，在深色主题的 README 中图标也能清晰辨认',
+      '重新生成 README 时会识别并替换原有的预览区（含 docs/preview 与根目录 _icons 图片），同时自动删除根目录遗留的 _icons 预览图',
+      '没有 README 时自动生成带目录结构、使用方式与图标预览的完整文档布局',
+      'Docker 镜像补装 fontconfig，并避免在缺少字体配置时加载系统字体，消除 Fontconfig error 日志',
+    ],
+  },
+  {
     version: '1.0.10',
     date: '2026-12-17',
     items: [

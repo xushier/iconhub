@@ -1196,8 +1196,7 @@ input[type='checkbox'] {
   bottom: 5px;
 }
 
-/* 紧凑卡片只保留下载 / 标记已处理 / 删除，避免操作按钮挤出卡片 */
-.asset-grid.is-compact .asset-actions [data-act='rename'],
+/* 紧凑卡片保留下载 / 重命名 / 标记已处理 / 删除，移动入口收进列表与标准视图 */
 .asset-grid.is-compact .asset-actions [data-act='move'] {
   display: none;
 }
@@ -1209,14 +1208,14 @@ input[type='checkbox'] {
 }
 
 .asset-grid.is-compact .asset-action {
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   border-radius: 6px;
 }
 
 .asset-grid.is-compact .asset-action .icon {
-  width: 12px;
-  height: 12px;
+  width: 11px;
+  height: 11px;
 }
 
 .bulk-bar {

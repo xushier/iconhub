@@ -107,8 +107,9 @@ docker pull ghcr.io/xushier/iconhub:latest
 在「项目」页点击「重建 README 与合图」时，内置构建会：
 
 - 统计 `border-radius` / `circle` / `svg` 三个目录的图标数量
-- 在 `docs/preview/` 下生成分类合图（每 240 个图标自动分页：`<分类>.png`、`<分类>-2.png`…）
-- 更新仓库 README 中 `<!-- hd-icons:start -->` 与 `<!-- hd-icons:end -->` 之间的区块，手写内容不会被覆盖
+- 在 `docs/preview/icons.png` 生成一张白底总览合图：图标 64px、每行最多 20 个，分类之间自动留白
+- 更新仓库 README：优先替换原有的图标预览区（`docs/preview` 或根目录 `_icons` 图片），没有预览区时追加自动区块；自动区块由 `<!-- hd-icons:start -->` 与 `<!-- hd-icons:end -->` 标记，手写内容不会被覆盖
+- 清理旧版分类合图与项目根目录遗留的 `_icons.*` 预览图
 
 以上行为固定使用内置实现，不需要仓库脚本；README 与合图只在「项目」页手动重建，发布流程不会调用。
 

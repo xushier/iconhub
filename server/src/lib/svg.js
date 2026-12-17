@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { Resvg } from '@resvg/resvg-js';
 import sharp from 'sharp';
 
@@ -5,6 +6,15 @@ const DEFAULT_SIZE = 1024;
 const MAX_CANVAS = 16384;
 const MIN_VIEWBOX = 0.01;
 const UNIT_SCALE = { px: 1, pt: 96 / 72, pc: 16, mm: 96 / 25.4, cm: 96 / 2.54, in: 96 };
+
+/**
+ * 容器里缺少 fontconfig 配置时继续开启 loadSystemFonts 会不断输出
+ * 「Fontconfig error: Cannot load default config file」，此时关闭系统字体加载。
+ */
+function fontOptions() {
+  if (process.platform !== 'linux') return { loadSystemFonts: true };
+  return { loadSystemFonts: fs.existsSync('/etc/fonts/fonts.conf') };
+}
 
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
@@ -146,7 +156,7 @@ export async function renderSvgBuffer(input, maxSide = 2048) {
       const resvg = new Resvg(svg, {
         fitTo: { mode, value: target },
         background: 'rgba(0,0,0,0)',
-        font: { loadSystemFonts: true },
+        font: fontOptions(),
         logLevel: 'error',
       });
       const png = Buffer.from(resvg.render().asPng());
@@ -167,7 +177,7 @@ export async function rasterizeToPng(input, maxSide = 2048) {
   const resvg = new Resvg(svg, {
     fitTo: { mode, value: target },
     background: 'rgba(0,0,0,0)',
-    font: { loadSystemFonts: true },
+    font: fontOptions(),
     logLevel: 'error',
   });
   return Buffer.from(resvg.render().asPng());

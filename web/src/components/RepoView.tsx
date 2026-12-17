@@ -49,7 +49,7 @@ function taskTitle(kind: string) {
 
 function taskDoneText(kind: string, summary: RepoTaskSummary | null) {
   if (kind === 'repo-build') {
-    return `重建完成 · ${summary?.total ?? 0} 个图标 · ${summary?.sheets ?? 0} 张合图`;
+    return `重建完成 · ${summary?.total ?? 0} 个图标 · ${summary?.sheets ?? 0} 张预览图`;
   }
   if (kind === 'repo-pull') {
     return summary?.cloned ? '文件夹为空，已自动克隆项目' : '项目已更新到最新';
@@ -947,7 +947,7 @@ export default function RepoView({
             </div>
             <div>
               <b>{task.summary.sheets ?? 0}</b>
-              <span>张合图</span>
+              <span>张预览图</span>
             </div>
             <div>
               <b>{task.summary.durationMs ?? 0}ms</b>
