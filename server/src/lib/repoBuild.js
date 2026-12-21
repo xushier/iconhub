@@ -157,16 +157,19 @@ async function writeOverview(root, { onLog }) {
 }
 
 function buildReadmeBlock({ counts, dirs, sheet, total }) {
-  const lines = [START, '', '## 图标预览', ''];
+  const lines = [START, '', '## ✨ 图标预览', ''];
   if (sheet) {
-    lines.push('<p align="center">', `  <img src="${sheet.rel}" alt="图标预览" width="100%" />`, '</p>', '');
+    lines.push('<details>', `<summary>点击展开图标预览（共 ${total} 个）</summary>`, '');
+    lines.push('<p align="center">', `  <img src="${sheet.rel}" alt="图标预览" width="100%" />`, '</p>');
+    lines.push('', '</details>', '');
+  } else {
+    lines.push(`共 ${total} 个图标。`, '');
   }
-  lines.push(`共 **${total}** 个图标 · 由 iCon Studio 自动生成`, '');
   lines.push('| 分类 | 目录 | 数量 |', '| --- | --- | --- |');
   for (const cat of CATEGORIES) {
     lines.push(`| ${CATEGORY_LABEL[cat]} | \`${dirs[cat] || cat}/\` | ${counts[cat] || 0} |`);
   }
-  lines.push('', '> 预览图、统计与清单会在「重建 README 与合图」时自动更新。', '', END);
+  lines.push('', END);
   return lines.join('\n');
 }
 

@@ -1,5 +1,13 @@
 export const CHANGELOG = [
   {
+    version: '1.0.12',
+    date: '2026-12-21',
+    items: [
+      'README 自动生成的图标预览改为可折叠区块，与文档中的其他折叠区保持一致',
+      '移除自动块中的「由 iCon Studio 自动生成」以及自动更新提示文字，只保留预览图与分类统计',
+    ],
+  },
+  {
     version: '1.0.11',
     date: '2026-12-17',
     items: [
