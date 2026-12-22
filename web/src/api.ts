@@ -125,8 +125,19 @@ export const api = {
       outboxWithName: Array<{ id: string; category: Category }>;
     }>(`/api/names/check?name=${encodeURIComponent(name)}&category=${encodeURIComponent(category || '')}`),
   outbox: () => request<OutboxItem[]>('/api/outbox'),
-  createOutbox: (payload: { assetId: string; spec: Spec; name: string; category: Category }) =>
-    request<OutboxItem>('/api/outbox', jsonInit('POST', payload)),
+  createOutbox: (payload: {
+    assetId: string;
+    spec: Spec;
+    name: string;
+    category: Category;
+    svgSource?: 'original' | 'composed';
+  }) => request<OutboxItem>('/api/outbox', jsonInit('POST', payload)),
+  createOutboxSvgBatch: (assetIds: string[]) =>
+    request<{
+      created: OutboxItem[];
+      skipped: Array<{ assetId: string; name: string; reason: string }>;
+      overwrite: string[];
+    }>('/api/outbox/batch-svg', jsonInit('POST', { assetIds })),
   deleteOutbox: (id: string) => request<{ ok: true }>(`/api/outbox/${id}`, { method: 'DELETE' }),
   previewCompress: (id: string, engine: string) =>
     request<{ engine: string; lossless: boolean; originalSize: number; size: number; note: string }>(

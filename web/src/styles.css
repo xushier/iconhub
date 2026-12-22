@@ -1196,8 +1196,9 @@ input[type='checkbox'] {
   bottom: 5px;
 }
 
-/* 紧凑卡片保留下载 / 重命名 / 标记已处理 / 删除，移动入口收进列表与标准视图 */
-.asset-grid.is-compact .asset-actions [data-act='move'] {
+/* 紧凑卡片保留下载 / 重命名 / 标记已处理 / 删除，移动与收录矢量入口收进列表与标准视图 */
+.asset-grid.is-compact .asset-actions [data-act='move'],
+.asset-grid.is-compact .asset-actions [data-act='vector'] {
   display: none;
 }
 
@@ -1431,7 +1432,10 @@ button.row-badge:hover {
   top: 7px;
   right: 7px;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 4px;
+  max-width: calc(100% - 14px);
   opacity: 0;
   pointer-events: none;
   transform: translateY(-3px);

@@ -1,11 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { Asset, DuplicateRef } from '../types';
+import type { Asset, DuplicateRef, OutboxItem } from '../types';
 import { api } from '../api';
 import { Button, ConfirmDialog, Icon, IconButton, Modal, Segmented, SelectMenu, toast, useDebounced } from '../ui';
 import { formatBytes } from '../design';
 
 type KindFilter = 'all' | 'svg' | 'raster';
 type ViewMode = 'grid' | 'compact' | 'list';
+type StageSvgResult = {
+  created: OutboxItem[];
+  skipped: Array<{ assetId: string; name: string; reason: string }>;
+  overwrite: string[];
+};
 
 const KIND_LABEL: Record<string, string> = { svg: 'SVG', png: 'PNG', jpg: 'JPG', jpeg: 'JPG', webp: 'WEBP' };
 const ALL_FOLDERS = '__all__';
@@ -23,6 +28,7 @@ export default function Library({
   onRename,
   onMove,
   onProcessed,
+  onStageSvg,
 }: {
   assets: Asset[];
   stagedCount: number;
@@ -33,6 +39,7 @@ export default function Library({
   onRename: (asset: Asset, name: string) => Promise<void>;
   onMove: (asset: Asset, folder: string) => Promise<void>;
   onProcessed: (asset: Asset, processed: boolean) => Promise<void>;
+  onStageSvg: (assetIds: string[]) => Promise<StageSvgResult>;
 }) {
   const [search, setSearch] = useState('');
   const [kind, setKind] = useState<KindFilter>('all');
@@ -117,6 +124,7 @@ export default function Library({
   }, [filtered]);
 
   const allVisibleSelected = filtered.length > 0 && filtered.every((asset) => selected.has(asset.id));
+  const selectedSvgCount = assets.filter((asset) => selected.has(asset.id) && asset.kind === 'svg').length;
 
   function toggleSelected(id: string) {
     setSelected((prev) => {
@@ -237,6 +245,31 @@ export default function Library({
     );
   }
 
+  /** 直接把 SVG 素材原样收录到待发布队列，发布时写入项目的矢量目录 */
+  async function stageSvg(targets: Asset[]) {
+    const svgs = targets.filter((asset) => asset.kind === 'svg');
+    if (!svgs.length) {
+      toast('选中的素材里没有 SVG，只有 SVG 可以发布为矢量', 'info');
+      return;
+    }
+    setWorking(true);
+    try {
+      const res = await onStageSvg(svgs.map((asset) => asset.id));
+      const parts = [`已收录 ${res.created.length} 个矢量图标到待发布`];
+      if (res.overwrite.length) parts.push(`${res.overwrite.length} 个同名文件发布时会覆盖项目中的旧文件`);
+      if (res.skipped.length) parts.push(`${res.skipped.length} 个已跳过（${res.skipped[0].reason}）`);
+      toast(parts.join('；'), res.skipped.length ? 'info' : 'success');
+      if (selectMode) {
+        setSelectMode(false);
+        setSelected(new Set());
+      }
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    } finally {
+      setWorking(false);
+    }
+  }
+
   /** 重复/相似标记支持直接跳转到对应素材或项目文件 */
   function jumpDuplicate(dup: DuplicateRef) {
     if (dup.assetId) {
@@ -248,6 +281,20 @@ export default function Library({
 
   function renderActions(asset: Asset) {    return (
       <>
+        {asset.kind === 'svg' ? (
+          <button
+            type="button"
+            className="asset-action"
+            data-act="vector"
+            title="收录为矢量（原样发布源文件）"
+            onClick={(e) => {
+              e.stopPropagation();
+              void stageSvg([asset]);
+            }}
+          >
+            <Icon name="layers" size={14} />
+          </button>
+        ) : null}
         <a
           className="asset-action"
           data-act="download"
@@ -370,13 +417,21 @@ export default function Library({
               <span>{selected.size ? `已选 ${selected.size} 个` : `全选当前 ${filtered.length} 个`}</span>
             </label>
           ) : (
-            <span className="bulk-hint">共 {filtered.length} 个素材 · 勾选后可批量删除</span>
+            <span className="bulk-hint">共 {filtered.length} 个素材 · 勾选后可批量删除或收录为矢量</span>
           )}
           <div className="bulk-actions">
             {selectMode ? (
               <>
                 <Button size="sm" variant="ghost" onClick={() => { setSelectMode(false); setSelected(new Set()); }}>
                   取消选择
+                </Button>
+                <Button
+                  size="sm"
+                  icon="layers"
+                  disabled={!selectedSvgCount || working}
+                  onClick={() => void stageSvg(assets.filter((asset) => selected.has(asset.id)))}
+                >
+                  收录矢量{selectedSvgCount ? ` ${selectedSvgCount}` : ''}
                 </Button>
                 <Button
                   size="sm"

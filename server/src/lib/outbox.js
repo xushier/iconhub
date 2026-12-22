@@ -5,7 +5,7 @@ import { SUBDIRS, dataPath } from '../paths.js';
 import { getConfig } from '../config.js';
 import { addOutboxItem, getAsset, getOutbox } from './store.js';
 import { readAssetOriginal } from './assets.js';
-import { sanitizeName } from './names.js';
+import { nextAvailable, sanitizeName } from './names.js';
 import { renderComposition } from './render.js';
 import { CATEGORY_BY_SHAPE } from '../../../shared/shapes.js';
 import { normalizeSpec } from '../../../shared/compose.js';
@@ -27,7 +27,7 @@ function pngOriginalPath(category, name) {
   return dataPath(SUBDIRS.originals, category, `${name}.png`);
 }
 
-export async function createOutboxItem({ assetId, spec: specInput, name, category }) {
+export async function createOutboxItem({ assetId, spec: specInput, name, category, svgSource = 'auto' }) {
   const asset = getAsset(assetId);
   if (!asset) throw new Error('素材不存在');
   const spec = normalizeSpec(specInput);
@@ -35,6 +35,7 @@ export async function createOutboxItem({ assetId, spec: specInput, name, categor
   if (!safeName) throw new Error('名称不能为空');
   const cat = category || CATEGORY_BY_SHAPE[spec.shape] || 'border-radius';
   if (!['border-radius', 'circle', 'svg'].includes(cat)) throw new Error('未知分类: ' + cat);
+  if (svgSource === 'original' && asset.kind !== 'svg') throw new Error('只有 SVG 素材可以原样发布为矢量');
 
   const formats = cat === 'svg' ? ['svg'] : formatsFromConfig();
 
@@ -60,7 +61,9 @@ export async function createOutboxItem({ assetId, spec: specInput, name, categor
   };
 
   let composed = null;
-  if (formats.includes('png') || (formats.includes('svg') && asset.kind !== 'svg')) {
+  const needComposed =
+    formats.includes('png') || (formats.includes('svg') && (asset.kind !== 'svg' || svgSource === 'composed'));
+  if (needComposed) {
     composed = await renderComposition({ asset, spec, size: 1024, uid: `outbox-${id}` });
   }
 
@@ -83,7 +86,7 @@ export async function createOutboxItem({ assetId, spec: specInput, name, categor
   if (formats.includes('svg')) {
     const dest = svgOriginalPath(safeName);
     await fsp.mkdir(path.dirname(dest), { recursive: true });
-    if (asset.kind === 'svg') {
+    if (asset.kind === 'svg' && svgSource !== 'composed') {
       await fsp.copyFile(await readAssetOriginal(asset), dest);
       item.svgSource = 'original';
     } else {
@@ -101,6 +104,40 @@ export async function createOutboxItem({ assetId, spec: specInput, name, categor
 
   addOutboxItem(item);
   return item;
+}
+
+/** 素材库批量收录：SVG 素材按原样加入矢量的待发布队列 */
+export async function createSvgOutboxItems(assetIds = []) {
+  const created = [];
+  const skipped = [];
+  const taken = new Set(getOutbox().filter((item) => item.status !== 'published').map((item) => item.name));
+  for (const assetId of assetIds) {
+    const asset = getAsset(assetId);
+    if (!asset) {
+      skipped.push({ assetId, name: '', reason: '素材不存在' });
+      continue;
+    }
+    if (asset.kind !== 'svg') {
+      skipped.push({ assetId, name: asset.name, reason: '只有 SVG 素材可以发布为矢量' });
+      continue;
+    }
+    const base = sanitizeName(asset.name);
+    const name = nextAvailable(base, taken);
+    taken.add(name);
+    try {
+      const item = await createOutboxItem({
+        assetId,
+        spec: asset.draft?.spec,
+        name,
+        category: 'svg',
+        svgSource: 'original',
+      });
+      created.push(item);
+    } catch (err) {
+      skipped.push({ assetId, name: base, reason: err.message });
+    }
+  }
+  return { created, skipped };
 }
 
 export async function deleteOutboxFiles(item) {

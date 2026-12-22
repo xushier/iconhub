@@ -367,6 +367,11 @@ export default function App() {
               const updated = await api.patchAsset(asset.id, { processed });
               setAssets((prev) => mergeAssets(prev, [updated]));
             }}
+            onStageSvg={async (assetIds) => {
+              const res = await api.createOutboxSvgBatch(assetIds);
+              await refresh();
+              return res;
+            }}
           />
         ) : null}
 

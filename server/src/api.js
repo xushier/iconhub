@@ -21,7 +21,13 @@ import {
   removeOutboxItem,
   updateAsset,
 } from './lib/store.js';
-import { createOutboxItem, deleteOutboxFiles, outboxOriginalFiles, outboxWithUrls } from './lib/outbox.js';
+import {
+  createOutboxItem,
+  createSvgOutboxItems,
+  deleteOutboxFiles,
+  outboxOriginalFiles,
+  outboxWithUrls,
+} from './lib/outbox.js';
 import { renderComposition } from './lib/render.js';
 import { resolveSubject } from './lib/subjects.js';
 import { compressBuffer } from './lib/compress.js';
@@ -511,8 +517,27 @@ export function createApi() {
         spec: req.body?.spec,
         name: String(req.body?.name || ''),
         category: req.body?.category,
+        svgSource: req.body?.svgSource,
       });
       res.json((await outboxWithUrls([item]))[0]);
+    }),
+  );
+
+  // 素材库中直接收录 SVG 素材为矢量（原样发布），支持多选
+  api.post(
+    '/outbox/batch-svg',
+    wrap(async (req, res) => {
+      const assetIds = Array.isArray(req.body?.assetIds) ? req.body.assetIds.map(String) : [];
+      if (!assetIds.length) throw new Error('请先选择素材');
+      const { created, skipped } = await createSvgOutboxItems(assetIds);
+      const repoBases = new Set(
+        (getRepoIndex().files || []).filter((file) => file.cat === 'svg').map((file) => file.base),
+      );
+      res.json({
+        created: await outboxWithUrls(created),
+        skipped,
+        overwrite: created.filter((item) => repoBases.has(item.name)).map((item) => item.name),
+      });
     }),
   );
 

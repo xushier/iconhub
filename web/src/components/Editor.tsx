@@ -310,6 +310,17 @@ export default function Editor({
   onUpdateAsset: (asset: Asset) => void;
 }) {
   const [current, setCurrent] = useState<EditState>(() => initialState(asset, initialItem));
+  /** 输出目标：形状图标（圆角矩形/圆形）或矢量目录 */
+  const [target, setTarget] = useState<'shape' | 'svg'>(() => {
+    const saved = initialItem ? initialItem.category : asset.draft?.category;
+    return saved === 'svg' && asset.kind === 'svg' ? 'svg' : 'shape';
+  });
+  /** 矢量输出方式：原样发布素材源文件，或按当前编辑渲染合成 SVG */
+  const [svgMode, setSvgMode] = useState<'original' | 'composed'>(
+    initialItem?.svgSource === 'composed' ? 'composed' : 'original',
+  );
+  const targetRef = useRef(target);
+  const svgModeRef = useRef(svgMode);
   const currentRef = useRef(current);
   const committedRef = useRef(current);
   const undoRef = useRef<EditState[]>([]);
@@ -342,7 +353,8 @@ export default function Editor({
     () => ({ width: Math.max(1, asset.subjectWidth || 1024), height: Math.max(1, asset.subjectHeight || 1024) }),
     [asset.subjectWidth, asset.subjectHeight],
   );
-  const category = categoryOf(current.spec);
+  const shapeCategory = categoryOf(current.spec);
+  const category: Category = target === 'svg' ? 'svg' : shapeCategory;
   const outputFormat = config.output?.format || 'png';
   const outputFormats: Array<'png' | 'svg'> =
     category === 'svg' || outputFormat === 'svg'
@@ -361,6 +373,14 @@ export default function Editor({
   useEffect(() => {
     latest.current = current;
   }, [current]);
+
+  useEffect(() => {
+    targetRef.current = target;
+  }, [target]);
+
+  useEffect(() => {
+    svgModeRef.current = svgMode;
+  }, [svgMode]);
 
   useEffect(() => {
     const el = areaRef.current;
@@ -474,7 +494,11 @@ export default function Editor({
     const snapshot = latest.current;
     try {
       const updated = await api.patchAsset(asset.id, {
-        draft: { spec: snapshot.spec, name: snapshot.name, category: categoryOf(snapshot.spec) },
+        draft: {
+          spec: snapshot.spec,
+          name: snapshot.name,
+          category: targetRef.current === 'svg' ? 'svg' : categoryOf(snapshot.spec),
+        },
       });
       draftSnapshot.current = JSON.stringify(snapshot);
       onUpdateAsset(updated);
@@ -504,7 +528,11 @@ export default function Editor({
       const snapshot = latest.current;
       api
         .patchAsset(asset.id, {
-          draft: { spec: snapshot.spec, name: snapshot.name, category: categoryOf(snapshot.spec) },
+          draft: {
+            spec: snapshot.spec,
+            name: snapshot.name,
+            category: targetRef.current === 'svg' ? 'svg' : categoryOf(snapshot.spec),
+          },
         })
         .catch(() => undefined);
     };
@@ -733,7 +761,7 @@ export default function Editor({
       toast('请先填写图标名称', 'error');
       return;
     }
-    const targetCategory: Category = categoryOf(source.spec);
+    const targetCategory: Category = targetRef.current === 'svg' ? 'svg' : categoryOf(source.spec);
     if (targetCategory === 'svg' && asset.kind !== 'svg') {
       toast('只有 SVG 素材可以收录为矢量图标', 'error');
       return;
@@ -757,12 +785,15 @@ export default function Editor({
         spec: source.spec,
         name,
         category: targetCategory,
+        svgSource: targetCategory === 'svg' ? svgModeRef.current : undefined,
       });
       const formats = item.formats?.length ? item.formats : [item.category === 'svg' ? 'svg' : 'png'];
       const where = formats
         .map((format) => `${format === 'svg' ? 'svg' : item.category}/${item.name}.${format}`)
         .join(' + ');
-      toast(`已加入待发布 · ${where}`, 'success');
+      const sourceLabel =
+        item.category === 'svg' ? (item.svgSource === 'original' ? ' · 原始 SVG' : ' · 合成 SVG') : '';
+      toast(`已加入待发布 · ${where}${sourceLabel}`, 'success');
       onSaved();
     } catch (err) {
       toast((err as Error).message, 'error');
@@ -832,11 +863,23 @@ export default function Editor({
         </div>
         <div className="editor-head-shapes">
           <Segmented
-            value={current.spec.shape}
-            onChange={(shape) => patchSpec({ shape })}
+            value={target === 'svg' ? 'svg' : current.spec.shape}
+            onChange={(value) => {
+              if (value === 'svg') {
+                if (asset.kind !== 'svg') {
+                  toast('只有 SVG 素材可以输出为矢量图标', 'error');
+                  return;
+                }
+                setTarget('svg');
+                return;
+              }
+              setTarget('shape');
+              patchSpec({ shape: value });
+            }}
             options={[
               { value: 'rounded' as ShapeKey, label: '圆角矩形' },
               { value: 'circle' as ShapeKey, label: '圆形' },
+              { value: 'svg' as const, label: '矢量' },
             ]}
           />
         </div>
@@ -1013,6 +1056,24 @@ export default function Editor({
               </div>
               {outputFormats.length > 1 ? (
                 <p className="field-hint">设置里选择了「{outputFormatLabel}」，加入待发布时会同时生成两种文件。</p>
+              ) : null}
+              {target === 'svg' ? (
+                <>
+                  <Segmented
+                    full
+                    value={svgMode}
+                    onChange={setSvgMode}
+                    options={[
+                      { value: 'original' as const, label: '原样 SVG' },
+                      { value: 'composed' as const, label: '渲染 SVG' },
+                    ]}
+                  />
+                  <p className="field-hint">
+                    {svgMode === 'original'
+                      ? '直接发布素材库中的源文件，编辑器里的背景与主体设置不参与输出。'
+                      : '按当前编辑效果渲染为 SVG 后发布，可保留背景、描边与主体调整。'}
+                  </p>
+                </>
               ) : null}
             </div>
 
